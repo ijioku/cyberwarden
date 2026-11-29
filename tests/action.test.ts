@@ -352,7 +352,7 @@ describe("action helpers (logic verification)", () => {
 
   // Checks that action.yml offers the web input, switched off by default
   it("documents the web input in action.yml", () => {
-    // Read the action's settings file as text
+    // Normalize Windows CRLF (\r\n) to LF (\n) so regex works on both OS
     const rawYaml = readFileSync(resolve(process.cwd(), "action.yml"), "utf-8");
 const actionYaml = rawYaml.replace(/\r/g, "");
 
