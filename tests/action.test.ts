@@ -353,7 +353,8 @@ describe("action helpers (logic verification)", () => {
   // Checks that action.yml offers the web input, switched off by default
   it("documents the web input in action.yml", () => {
     // Read the action's settings file as text
-    const actionYaml = readFileSync(resolve(process.cwd(), "action.yml"), "utf-8");
+    const rawYaml = readFileSync(resolve(process.cwd(), "action.yml"), "utf-8");
+const actionYaml = rawYaml.replace(/\r/g, "");
 
     // The web input must exist (\r? allows Windows line endings, used on Windows test machines)
     expect(actionYaml).toMatch(/\r?\n  web:\r?\n/);
