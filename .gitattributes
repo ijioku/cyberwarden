@@ -1,1 +1,2 @@
+# Force LF line endings to prevent Windows CI failures
 * text=auto eol=lf
