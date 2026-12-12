@@ -149,29 +149,58 @@
       <section class="scanner-card">
         <div class="system-hero">
           <div>
-            <h2 class="system-title">Full Windows System Virus, Malware &amp; Spyware Scan</h2>
+            <h2 class="system-title">Full Windows System Virus, Spyware, RAM &amp; Cache Guard</h2>
             <p class="subtitle">
-              Runs Microsoft Windows Defender's real antivirus engine across your PC, checks for active remote-control apps, camera/mic access, and startup programs, and lets you quarantine or remove threats.
+              Real Microsoft Windows Defender scans + live spyware check + RAM/GPU booster + safe browser/temp cache preview.
             </p>
           </div>
           <div class="system-actions">
-            <button type="button" id="quickSysScanBtn" class="btn primary">⚡ Quick System Scan (1–3 min)</button>
+            <button type="button" id="hotspotSysScanBtn" class="btn primary">⚡ Fast Hotspot Scan (~30–60s)</button>
+            <button type="button" id="quickSysScanBtn" class="btn secondary">🛡️ Quick System Scan</button>
             <button type="button" id="fullSysScanBtn" class="btn secondary">🔬 Deep Full-PC Scan</button>
+            <button type="button" id="refreshSnapshotBtn" class="btn secondary">↻ Refresh</button>
           </div>
         </div>
-        <div id="systemStatusBar" class="status-bar" role="status" aria-live="polite">
-          Click <strong>Quick System Scan</strong> (memory, startup &amp; system folders) or <strong>Deep Full-PC Scan</strong> (every file on your drives).
+        <div class="system-bar-row">
+          <div id="systemStatusBar" class="status-bar" role="status" aria-live="polite">
+            Loading instant privacy, RAM, and cache snapshot...
+          </div>
+          <div class="system-export-actions">
+            <button type="button" id="exportSysPdfBtn" class="btn secondary">📄 Save PDF Report</button>
+            <button type="button" id="exportSysAiBtn" class="btn secondary">🤖 Export AI Report (.md)</button>
+          </div>
         </div>
       </section>
 
-      <div id="systemResults" class="system-grid hidden">
+      <div id="systemResults" class="system-grid">
         <section class="sys-card">
           <div class="sys-card-head">
             <h3>🦠 Viruses &amp; Malware (Windows Defender)</h3>
             <button type="button" id="remediateAllBtn" class="btn danger hidden">🛡️ Quarantine &amp; Remove All Threats</button>
           </div>
-          <p id="defenderSummary" class="sys-summary"></p>
+          <p id="defenderSummary" class="sys-summary">Click Fast Hotspot Scan (~30–60s), Quick System Scan, or Deep Full-PC Scan above to run Windows Defender.</p>
           <div id="threatList" class="sys-list"></div>
+        </section>
+
+        <section class="sys-card">
+          <div class="sys-card-head">
+            <h3>🚀 RAM &amp; GPU Booster (Close Heavy Apps)</h3>
+            <div class="sys-item-actions">
+              <button type="button" id="killSelectedBtn" class="btn secondary">Close Selected</button>
+              <button type="button" id="killHeavyBtn" class="btn danger">⚡ Close All Heavy Apps (Free RAM &amp; GPU)</button>
+            </div>
+          </div>
+          <p id="ramSummary" class="sys-summary">Checking live RAM usage and running apps...</p>
+          <div id="processList" class="sys-list"></div>
+        </section>
+
+        <section class="sys-card">
+          <div class="sys-card-head">
+            <h3>🧹 Safe PC &amp; Browser Cache Cleaner (Preview Before Deleting)</h3>
+            <button type="button" id="cleanSelectedCachesBtn" class="btn primary">Clean Selected Caches</button>
+          </div>
+          <p id="cacheSummary" class="sys-summary">Inspecting safe temp and browser cache folders (keeps all logins, passwords, and bookmarks)...</p>
+          <div id="cacheList" class="sys-list"></div>
         </section>
 
         <section class="sys-card">
@@ -180,14 +209,6 @@
           </div>
           <p class="sys-summary">Checks active remote-access tools (AnyDesk, TeamViewer, RDP), apps actively using your camera/mic right now, and Windows startup entries.</p>
           <div id="privacyList" class="sys-list"></div>
-        </section>
-
-        <section class="sys-card">
-          <div class="sys-card-head">
-            <h3>🧹 Safe PC Temp Cleaner</h3>
-            <button type="button" id="cleanTempBtn" class="btn secondary">Clean Safe Temp Files</button>
-          </div>
-          <p id="tempSummary" class="sys-summary">Measures safe temporary files in your user temp folder without touching system files.</p>
         </section>
       </div>
     </div>

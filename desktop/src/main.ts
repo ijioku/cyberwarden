@@ -48,6 +48,42 @@ interface PrivacyItem {
   name: string;
   detail: string;
   risk: string;
+  pid: number | null;
+}
+
+// Running user application shown in the RAM & GPU Booster.
+interface HeavyProcess {
+  pid: number;
+  name: string;
+  ramMb: number;
+  path: string;
+  isHeavyApp: boolean;
+}
+
+// Sample file inside a cache bucket shown before cleaning.
+interface CacheFilePreview {
+  name: string;
+  path: string;
+  sizeMb: number;
+}
+
+// Safe cleanable cache bucket (Temp, Chrome, Edge, Brave, Discord).
+interface CacheCategory {
+  id: string;
+  label: string;
+  path: string;
+  fileCount: number;
+  sizeMb: number;
+  sampleFiles: CacheFilePreview[];
+}
+
+// Fast 2-second snapshot of privacy/spyware, RAM/GPU usage, and caches.
+interface SystemSnapshot {
+  totalRamGb: number;
+  usedRamGb: number;
+  privacyItems: PrivacyItem[];
+  heavyProcesses: HeavyProcess[];
+  caches: CacheCategory[];
 }
 
 // Result returned by run_system_scan.
@@ -56,8 +92,6 @@ interface SystemScanOutput {
   defenderStatus: string;
   defenderSummary: string;
   threats: SystemThreat[];
-  privacyItems: PrivacyItem[];
-  cleanableTempMb: number;
 }
 
 // Result returned by clean_temp_files.
@@ -141,16 +175,29 @@ const tabProjectBtn = document.getElementById("tabProjectBtn") as HTMLButtonElem
 const tabSystemBtn = document.getElementById("tabSystemBtn") as HTMLButtonElement;
 const projectView = document.getElementById("projectView") as HTMLElement;
 const systemView = document.getElementById("systemView") as HTMLElement;
+const hotspotSysScanBtn = document.getElementById("hotspotSysScanBtn") as HTMLButtonElement;
 const quickSysScanBtn = document.getElementById("quickSysScanBtn") as HTMLButtonElement;
 const fullSysScanBtn = document.getElementById("fullSysScanBtn") as HTMLButtonElement;
+const refreshSnapshotBtn = document.getElementById("refreshSnapshotBtn") as HTMLButtonElement;
+const exportSysPdfBtn = document.getElementById("exportSysPdfBtn") as HTMLButtonElement;
+const exportSysAiBtn = document.getElementById("exportSysAiBtn") as HTMLButtonElement;
 const systemStatusBar = document.getElementById("systemStatusBar") as HTMLElement;
-const systemResults = document.getElementById("systemResults") as HTMLElement;
 const defenderSummary = document.getElementById("defenderSummary") as HTMLElement;
 const remediateAllBtn = document.getElementById("remediateAllBtn") as HTMLButtonElement;
 const threatList = document.getElementById("threatList") as HTMLElement;
+const ramSummary = document.getElementById("ramSummary") as HTMLElement;
+const processList = document.getElementById("processList") as HTMLElement;
+const killSelectedBtn = document.getElementById("killSelectedBtn") as HTMLButtonElement;
+const killHeavyBtn = document.getElementById("killHeavyBtn") as HTMLButtonElement;
+const cacheSummary = document.getElementById("cacheSummary") as HTMLElement;
+const cacheList = document.getElementById("cacheList") as HTMLElement;
+const cleanSelectedCachesBtn = document.getElementById("cleanSelectedCachesBtn") as HTMLButtonElement;
 const privacyList = document.getElementById("privacyList") as HTMLElement;
-const tempSummary = document.getElementById("tempSummary") as HTMLElement;
-const cleanTempBtn = document.getElementById("cleanTempBtn") as HTMLButtonElement;
+
+// Keep the latest system snapshot and Defender scan in memory for PDF/AI report export.
+let latestSnapshot: SystemSnapshot | null = null;
+let latestSystemScan: SystemScanOutput | null = null;
+let scanTimerHandle: number | null = null;
 
 // Keep the latest scan result and pending update handle in memory.
 let currentSettings: GlobalSettings = loadSettings();
@@ -557,6 +604,9 @@ function switchMode(mode: "project" | "system"): void {
   tabSystemBtn.setAttribute("aria-selected", String(isSystem));
   projectView.classList.toggle("hidden", isSystem);
   systemView.classList.toggle("hidden", !isSystem);
+  if (isSystem && !latestSnapshot) {
+    loadSystemSnapshot();
+  }
 }
 
 // Update the status line inside the Full System Scan tab.
@@ -565,10 +615,179 @@ function setSystemStatus(message: string, isError = false): void {
   systemStatusBar.classList.toggle("error", isError);
 }
 
-// Render real Windows Defender threats, spyware/privacy items, and cleanable temp size.
-function renderSystemResults(res: SystemScanOutput): void {
-  systemResults.classList.remove("hidden");
+// Load the instant (~2s) system snapshot: Privacy/Spyware, RAM/GPU apps, and previewable safe caches.
+async function loadSystemSnapshot(): Promise<void> {
+  refreshSnapshotBtn.disabled = true;
+  setSystemStatus("Refreshing live privacy, RAM/GPU, and safe cache preview...");
+  try {
+    const snap = await invoke<SystemSnapshot>("get_system_snapshot");
+    latestSnapshot = snap;
+    renderSnapshot(snap);
+    const totalCacheMb = Math.round(snap.caches.reduce((acc, c) => acc + c.sizeMb, 0) * 10) / 10;
+    setSystemStatus(
+      `Live snapshot ready: ${snap.usedRamGb}/${snap.totalRamGb} GB RAM used • ${snap.privacyItems.length} privacy/startup items • ${totalCacheMb} MB cleanable caches.`
+    );
+  } catch (err) {
+    setSystemStatus(`Could not load system snapshot: ${String(err)}`, true);
+  } finally {
+    refreshSnapshotBtn.disabled = false;
+  }
+}
 
+// Draw RAM/GPU heavy apps, previewable cache folders, and Privacy/Spyware items.
+function renderSnapshot(snap: SystemSnapshot): void {
+  // 1. RAM & GPU Booster card.
+  ramSummary.textContent = `Current RAM: ${snap.usedRamGb} GB / ${snap.totalRamGb} GB used. Select apps below to free RAM & GPU memory (Windows system processes and CyberWarden are protected).`;
+  processList.innerHTML = "";
+  if (snap.heavyProcesses.length === 0) {
+    const ok = document.createElement("div");
+    ok.className = "sys-item";
+    ok.textContent = "No heavy non-system user apps (>40 MB) detected right now.";
+    processList.appendChild(ok);
+  } else {
+    for (const proc of snap.heavyProcesses) {
+      const row = document.createElement("div");
+      row.className = "sys-item";
+
+      const label = document.createElement("label");
+      label.className = "check-row";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.className = "proc-checkbox";
+      cb.value = String(proc.pid);
+      cb.dataset.name = proc.name;
+      cb.dataset.heavy = String(proc.isHeavyApp);
+      cb.checked = proc.isHeavyApp;
+
+      const meta = document.createElement("div");
+      meta.className = "sys-item-meta";
+      const title = document.createElement("strong");
+      title.textContent = `${proc.name} — ${proc.ramMb} MB RAM (PID ${proc.pid})`;
+      meta.appendChild(title);
+      if (proc.path) {
+        const code = document.createElement("code");
+        code.textContent = proc.path;
+        meta.appendChild(code);
+      }
+      label.appendChild(cb);
+      label.appendChild(meta);
+      row.appendChild(label);
+      processList.appendChild(row);
+    }
+  }
+
+  // 2. Safe PC & Browser Cache Cleaner card with file preview.
+  const totalCacheMb = Math.round(snap.caches.reduce((acc, c) => acc + c.sizeMb, 0) * 10) / 10;
+  cacheSummary.textContent = `Found ${totalCacheMb} MB across ${snap.caches.length} safe cache folders. Expand "Preview files" to inspect exact files before cleaning.`;
+  cacheList.innerHTML = "";
+  for (const cache of snap.caches) {
+    const row = document.createElement("div");
+    row.className = "sys-item";
+
+    const label = document.createElement("label");
+    label.className = "check-row";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.className = "cache-checkbox";
+    cb.value = cache.id;
+    cb.checked = cache.sizeMb > 0;
+
+    const meta = document.createElement("div");
+    meta.className = "sys-item-meta";
+    const title = document.createElement("strong");
+    title.textContent = `${cache.label} — ${cache.sizeMb} MB (${cache.fileCount} files)`;
+    const code = document.createElement("code");
+    code.textContent = cache.path;
+    meta.appendChild(title);
+    meta.appendChild(code);
+    label.appendChild(cb);
+    label.appendChild(meta);
+    row.appendChild(label);
+
+    if (cache.sampleFiles.length > 0) {
+      const details = document.createElement("details");
+      details.className = "cache-preview";
+      const sum = document.createElement("summary");
+      sum.textContent = `Preview largest files (${cache.sampleFiles.length} shown of ${cache.fileCount})`;
+      details.appendChild(sum);
+      const ul = document.createElement("ul");
+      for (const f of cache.sampleFiles) {
+        const li = document.createElement("li");
+        li.textContent = `${f.sizeMb} MB — ${f.name} (${f.path})`;
+        ul.appendChild(li);
+      }
+      details.appendChild(ul);
+      row.appendChild(details);
+    }
+
+    cacheList.appendChild(row);
+  }
+
+  // 3. Privacy & Spyware Check card with Stop Process & Disable Startup buttons.
+  privacyList.innerHTML = "";
+  if (snap.privacyItems.length === 0) {
+    const ok = document.createElement("div");
+    ok.className = "sys-item";
+    ok.textContent = "No active remote-control apps or active camera/microphone usage detected.";
+    privacyList.appendChild(ok);
+  } else {
+    for (const item of snap.privacyItems) {
+      const row = document.createElement("div");
+      row.className = `sys-item ${item.risk === "high" ? "high" : item.risk === "medium" ? "medium" : ""}`.trim();
+      const meta = document.createElement("div");
+      meta.className = "sys-item-meta";
+      const title = document.createElement("strong");
+      title.textContent = `[${item.category}] ${item.name}`;
+      const detail = document.createElement("code");
+      detail.textContent = item.detail;
+      meta.appendChild(title);
+      meta.appendChild(detail);
+      row.appendChild(meta);
+
+      const actions = document.createElement("div");
+      actions.className = "sys-item-actions";
+      if (item.pid) {
+        const stopBtn = document.createElement("button");
+        stopBtn.type = "button";
+        stopBtn.className = "btn danger";
+        stopBtn.textContent = "Stop Process";
+        stopBtn.addEventListener("click", async () => {
+          if (!window.confirm(`Stop ${item.name} (PID ${item.pid}) right now?`)) return;
+          try {
+            const msg = await invoke<string>("kill_processes", { pids: [item.pid] });
+            setSystemStatus(msg);
+            await loadSystemSnapshot();
+          } catch (err) {
+            setSystemStatus(String(err), true);
+          }
+        });
+        actions.appendChild(stopBtn);
+      } else if (item.category === "Startup Program") {
+        const disBtn = document.createElement("button");
+        disBtn.type = "button";
+        disBtn.className = "btn secondary";
+        disBtn.textContent = "Disable Startup";
+        disBtn.addEventListener("click", async () => {
+          if (!window.confirm(`Stop "${item.name}" from launching automatically when Windows starts?`)) return;
+          try {
+            const msg = await invoke<string>("disable_startup_item", { name: item.name });
+            setSystemStatus(msg);
+            await loadSystemSnapshot();
+          } catch (err) {
+            setSystemStatus(String(err), true);
+          }
+        });
+        actions.appendChild(disBtn);
+      }
+      if (actions.children.length > 0) row.appendChild(actions);
+      privacyList.appendChild(row);
+    }
+  }
+}
+
+// Render real Windows Defender virus/malware scan results.
+function renderDefenderResults(res: SystemScanOutput): void {
+  latestSystemScan = res;
   defenderSummary.className = "sys-summary";
   if (res.defenderStatus === "clean" && res.threats.length === 0) {
     defenderSummary.classList.add("clean");
@@ -578,7 +797,6 @@ function renderSystemResults(res: SystemScanOutput): void {
   defenderSummary.textContent = res.defenderSummary;
   remediateAllBtn.classList.toggle("hidden", res.defenderStatus !== "threat" && res.threats.length === 0);
 
-  // Render each detected threat with Quarantine and Delete buttons.
   threatList.innerHTML = "";
   if (res.threats.length === 0) {
     const ok = document.createElement("div");
@@ -651,57 +869,52 @@ function renderSystemResults(res: SystemScanOutput): void {
       threatList.appendChild(row);
     }
   }
-
-  // Render Privacy & Spyware Audit items (remote control, active camera/mic, startup entries).
-  privacyList.innerHTML = "";
-  if (res.privacyItems.length === 0) {
-    const ok = document.createElement("div");
-    ok.className = "sys-item";
-    ok.textContent = "No active remote-control apps or active camera/microphone usage detected.";
-    privacyList.appendChild(ok);
-  } else {
-    for (const item of res.privacyItems) {
-      const row = document.createElement("div");
-      row.className = `sys-item ${item.risk === "high" ? "high" : item.risk === "medium" ? "medium" : ""}`.trim();
-      const meta = document.createElement("div");
-      meta.className = "sys-item-meta";
-      const title = document.createElement("strong");
-      title.textContent = `[${item.category}] ${item.name}`;
-      const detail = document.createElement("code");
-      detail.textContent = item.detail;
-      meta.appendChild(title);
-      meta.appendChild(detail);
-      row.appendChild(meta);
-      privacyList.appendChild(row);
-    }
-  }
-
-  tempSummary.textContent = `Found ${res.cleanableTempMb} MB of safe temporary files in your user temp folder.`;
 }
 
-// Run a Quick or Deep Full-PC system security scan.
-async function handleSystemScan(scanType: "quick" | "full"): Promise<void> {
+// Run Fast Hotspot (~30-60s), Quick (~2-5 min), or Deep Full-PC Windows Defender scan with a live elapsed timer.
+async function handleSystemScan(scanType: "hotspot" | "quick" | "full"): Promise<void> {
+  hotspotSysScanBtn.disabled = true;
   quickSysScanBtn.disabled = true;
   fullSysScanBtn.disabled = true;
-  setSystemStatus(
-    scanType === "full"
-      ? "Running Deep Full-PC Windows Defender scan + Privacy Audit... This may take several minutes."
-      : "Running Quick System Windows Defender scan + Privacy Audit (usually 1–3 minutes)..."
-  );
+
+  // Refresh the fast 2-second snapshot immediately so the user sees live privacy/RAM/cache results right away.
+  loadSystemSnapshot();
+
+  const label =
+    scanType === "hotspot"
+      ? "Fast Hotspot Scan (Downloads, Desktop, Startup, Temp)"
+      : scanType === "full"
+      ? "Deep Full-PC Windows Defender Scan"
+      : "Quick System Windows Defender Scan";
+
+  const startedAt = Date.now();
+  const updateElapsed = () => {
+    const secs = Math.floor((Date.now() - startedAt) / 1000);
+    const m = Math.floor(secs / 60);
+    const s = String(secs % 60).padStart(2, "0");
+    setSystemStatus(`Running ${label}... Elapsed ${m}:${s} (real Microsoft Defender scan in progress)`);
+  };
+  updateElapsed();
+  if (scanTimerHandle !== null) clearInterval(scanTimerHandle);
+  scanTimerHandle = window.setInterval(updateElapsed, 1000);
 
   try {
     const result = await invoke<SystemScanOutput>("run_system_scan", { scanType });
-    renderSystemResults(result);
+    renderDefenderResults(result);
+    const secs = Math.floor((Date.now() - startedAt) / 1000);
     setSystemStatus(
-      `System scan finished: ${result.threats.length} active threat${
+      `${label} finished in ${secs}s — ${result.threats.length} active threat${
         result.threats.length === 1 ? "" : "s"
-      }, ${result.privacyItems.length} privacy/startup item${
-        result.privacyItems.length === 1 ? "" : "s"
-      }, ${result.cleanableTempMb} MB cleanable temp.`
+      }.`
     );
   } catch (err) {
     setSystemStatus(String(err), true);
   } finally {
+    if (scanTimerHandle !== null) {
+      clearInterval(scanTimerHandle);
+      scanTimerHandle = null;
+    }
+    hotspotSysScanBtn.disabled = false;
     quickSysScanBtn.disabled = false;
     fullSysScanBtn.disabled = false;
   }
@@ -726,21 +939,140 @@ async function handleRemediateAll(): Promise<void> {
   }
 }
 
-// Clean safe unlocked temporary files in %TEMP%.
-async function handleCleanTemp(): Promise<void> {
-  cleanTempBtn.disabled = true;
-  cleanTempBtn.textContent = "Cleaning...";
+// Close either the checked processes or all heavy non-essential apps to free RAM and GPU memory.
+async function handleKillApps(heavyOnly: boolean): Promise<void> {
+  const boxes = Array.from(document.querySelectorAll<HTMLInputElement>(".proc-checkbox"));
+  const chosen = heavyOnly
+    ? boxes.filter((b) => b.dataset.heavy === "true")
+    : boxes.filter((b) => b.checked);
+  if (chosen.length === 0) {
+    setSystemStatus("No apps selected to close.");
+    return;
+  }
+  const names = Array.from(new Set(chosen.map((b) => b.dataset.name || "App"))).join(", ");
+  if (!window.confirm(`Close these apps to free RAM & GPU memory?\n\n${names}\n\nMake sure your work is saved first.`)) {
+    return;
+  }
+  const pids = chosen.map((b) => Number(b.value)).filter((n) => Number.isFinite(n) && n > 0);
   try {
-    const res = await invoke<CleanResult>("clean_temp_files");
-    tempSummary.textContent = `Cleaned ${res.filesRemoved} temporary file${
-      res.filesRemoved === 1 ? "" : "s"
-    } and freed ${res.freedMb} MB.`;
-    setSystemStatus(`Temp cleaner freed ${res.freedMb} MB (${res.filesRemoved} files).`);
+    const msg = await invoke<string>("kill_processes", { pids });
+    setSystemStatus(msg);
+    await loadSystemSnapshot();
+  } catch (err) {
+    setSystemStatus(String(err), true);
+  }
+}
+
+// Clean only the user-checked safe cache buckets (Temp, Chrome, Edge, Brave, Discord).
+async function handleCleanSelectedCaches(): Promise<void> {
+  const checked = Array.from(document.querySelectorAll<HTMLInputElement>(".cache-checkbox"))
+    .filter((b) => b.checked)
+    .map((b) => b.value);
+  if (checked.length === 0) {
+    setSystemStatus("Select at least one cache folder to clean.");
+    return;
+  }
+  if (!window.confirm(`Clean selected caches (${checked.join(", ")})?\n\nYour passwords, logins, and bookmarks are NOT touched.`)) {
+    return;
+  }
+  cleanSelectedCachesBtn.disabled = true;
+  cleanSelectedCachesBtn.textContent = "Cleaning...";
+  try {
+    const res = await invoke<CleanResult>("clean_selected_caches", { ids: checked });
+    setSystemStatus(`Cleaned ${res.filesRemoved} cache files and freed ${res.freedMb} MB.`);
+    await loadSystemSnapshot();
   } catch (err) {
     setSystemStatus(String(err), true);
   } finally {
-    cleanTempBtn.disabled = false;
-    cleanTempBtn.textContent = "Clean Safe Temp Files";
+    cleanSelectedCachesBtn.disabled = false;
+    cleanSelectedCachesBtn.textContent = "Clean Selected Caches";
+  }
+}
+
+// Build a clean Markdown report specifically formatted to paste/send to an AI (Claude, ChatGPT, Oriana).
+function buildSystemAiMarkdown(): string {
+  const now = new Date().toISOString();
+  const lines: string[] = [
+    "# CyberWarden Full System Security & Cleanup Report",
+    `Generated: ${now}`,
+    "",
+    "Ask an AI: *Review this report and tell me which startup programs, remote-access tools, or files are safe to keep vs. remove.*",
+    "",
+    "## 1. Windows Defender Antivirus Result",
+    latestSystemScan
+      ? `- Mode: ${latestSystemScan.scanType}\n- Status: ${latestSystemScan.defenderStatus}\n- Summary: ${latestSystemScan.defenderSummary}`
+      : "- Antivirus scan not run yet in this session.",
+  ];
+  if (latestSystemScan && latestSystemScan.threats.length > 0) {
+    lines.push("", "### Detected Threats");
+    for (const t of latestSystemScan.threats) {
+      lines.push(`- **${t.name}** (${t.severity}, ${t.status}): ${t.paths.join(", ") || "no path"}`);
+    }
+  }
+  if (latestSnapshot) {
+    lines.push(
+      "",
+      "## 2. Privacy & Spyware Audit (Remote Access, Camera/Mic, Startup)",
+      ...latestSnapshot.privacyItems.map((p) => `- **[${p.category}] ${p.name}** (${p.risk}): ${p.detail}`),
+      "",
+      `## 3. RAM & GPU Heavy Apps (${latestSnapshot.usedRamGb} GB / ${latestSnapshot.totalRamGb} GB used)`,
+      ...latestSnapshot.heavyProcesses.map((p) => `- **${p.name}** — ${p.ramMb} MB RAM (PID ${p.pid}) ${p.path}`),
+      "",
+      "## 4. Cleanable Safe Caches",
+      ...latestSnapshot.caches.map((c) => `- **${c.label}**: ${c.sizeMb} MB (${c.fileCount} files) at \`${c.path}\``)
+    );
+  }
+  return lines.join("\n");
+}
+
+// Export the AI-ready Markdown report via native Windows save dialog.
+async function handleExportSystemAi(): Promise<void> {
+  if (!latestSnapshot && !latestSystemScan) {
+    await loadSystemSnapshot();
+  }
+  try {
+    const destination = await save({
+      title: "Export AI-Ready System Security Report",
+      defaultPath: "cyberwarden-system-report-for-ai.md",
+      filters: [{ name: "Markdown Report", extensions: ["md", "txt"] }],
+    });
+    if (!destination) return;
+    const saved = await invoke<string>("export_report_file", {
+      content: buildSystemAiMarkdown(),
+      outputPath: destination,
+    });
+    setSystemStatus(`AI-ready report saved to ${saved}`);
+  } catch (err) {
+    setSystemStatus(`Export failed: ${String(err)}`, true);
+  }
+}
+
+// Save a clean print-ready HTML report and open it so the user can Save as PDF immediately.
+async function handleExportSystemPdf(): Promise<void> {
+  if (!latestSnapshot && !latestSystemScan) {
+    await loadSystemSnapshot();
+  }
+  const md = buildSystemAiMarkdown()
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/\n/g, "<br>");
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>CyberWarden System Report</title><style>body{font:14px/1.6 system-ui,sans-serif;max-width:860px;margin:28px auto;padding:0 18px;color:#141824}button{padding:8px 14px;border-radius:8px;border:1px solid #ccc;cursor:pointer;margin-bottom:16px}@media print{button{display:none}}</style></head><body><button onclick="window.print()">Print / Save as PDF</button><div>${md}</div><script>window.onload=function(){window.print();};</script></body></html>`;
+  try {
+    const destination = await save({
+      title: "Save Printable System Report (opens for Save as PDF)",
+      defaultPath: "cyberwarden-system-report.html",
+      filters: [{ name: "Printable HTML / PDF", extensions: ["html"] }],
+    });
+    if (!destination) return;
+    const saved = await invoke<string>("export_report_file", {
+      content: html,
+      outputPath: destination,
+    });
+    await openPath(saved);
+    setSystemStatus(`Opened printable PDF report from ${saved} (choose "Save as PDF" in the print dialog).`);
+  } catch (err) {
+    setSystemStatus(`PDF export failed: ${String(err)}`, true);
   }
 }
 
@@ -765,10 +1097,16 @@ async function init(): Promise<void> {
   // Main scan and export buttons.
   tabProjectBtn.addEventListener("click", () => switchMode("project"));
   tabSystemBtn.addEventListener("click", () => switchMode("system"));
+  hotspotSysScanBtn.addEventListener("click", () => handleSystemScan("hotspot"));
   quickSysScanBtn.addEventListener("click", () => handleSystemScan("quick"));
   fullSysScanBtn.addEventListener("click", () => handleSystemScan("full"));
+  refreshSnapshotBtn.addEventListener("click", loadSystemSnapshot);
+  exportSysPdfBtn.addEventListener("click", handleExportSystemPdf);
+  exportSysAiBtn.addEventListener("click", handleExportSystemAi);
   remediateAllBtn.addEventListener("click", handleRemediateAll);
-  cleanTempBtn.addEventListener("click", handleCleanTemp);
+  killSelectedBtn.addEventListener("click", () => handleKillApps(false));
+  killHeavyBtn.addEventListener("click", () => handleKillApps(true));
+  cleanSelectedCachesBtn.addEventListener("click", handleCleanSelectedCaches);
 
   browseFolderBtn.addEventListener("click", handleBrowseFolder);
   browseFileBtn.addEventListener("click", handleBrowseFile);

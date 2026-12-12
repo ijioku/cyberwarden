@@ -1,4 +1,4 @@
-// Rust backend for CyberWarden Desktop: project/file code scanning, real Full-System Windows Defender scanning, spyware/privacy audit, threat quarantine/removal, and safe temp cleaning.
+// Rust backend for CyberWarden Desktop: project/file code scanning, fast hotspot & full-system Windows Defender scans, spyware/privacy audit, RAM/GPU process booster, safe browser/temp cache preview & cleaner, and report export.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -51,9 +51,53 @@ struct PrivacyItem {
     name: String,
     detail: String,
     risk: String,
+    pid: Option<u32>,
 }
 
-// Full-system security scan report returned to the Full System Scan tab.
+// One running user process shown in the RAM & GPU Booster.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HeavyProcess {
+    pid: u32,
+    name: String,
+    ram_mb: f64,
+    path: String,
+    is_heavy_app: bool,
+}
+
+// One preview file inside a cleanable cache bucket so the user sees exact files before deleting.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CacheFilePreview {
+    name: String,
+    path: String,
+    size_mb: f64,
+}
+
+// One safe cleanable cache category (Windows Temp, Chrome Cache, Edge Cache, Discord Cache).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CacheCategory {
+    id: String,
+    label: String,
+    path: String,
+    file_count: u64,
+    size_mb: f64,
+    sample_files: Vec<CacheFilePreview>,
+}
+
+// Fast 2-second snapshot of privacy/spyware, RAM/GPU usage, and cleanable caches.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SystemSnapshot {
+    total_ram_gb: f64,
+    used_ram_gb: f64,
+    privacy_items: Vec<PrivacyItem>,
+    heavy_processes: Vec<HeavyProcess>,
+    caches: Vec<CacheCategory>,
+}
+
+// Full-system or hotspot antivirus scan result returned to the Full System Scan tab.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SystemScanOutput {
@@ -61,11 +105,9 @@ struct SystemScanOutput {
     defender_status: String,
     defender_summary: String,
     threats: Vec<SystemThreat>,
-    privacy_items: Vec<PrivacyItem>,
-    cleanable_temp_mb: f64,
 }
 
-// Result returned after cleaning safe temp files.
+// Result returned after cleaning selected cache categories.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CleanResult {
@@ -266,6 +308,7 @@ Get-Process | ForEach-Object {
       name = $_.ProcessName
       detail = "Running right now (PID $($_.Id)). Someone could view or control your screen if you did not start this."
       risk = 'high'
+      pid = [int]$_.Id
     }
   }
 }
@@ -283,6 +326,7 @@ foreach ($sensor in @('webcam','microphone')) {
           name = $appName
           detail = "Actively using your $sensor right now."
           risk = 'medium'
+          pid = $null
         }
       }
     }
@@ -293,12 +337,13 @@ foreach ($sensor in @('webcam','microphone')) {
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 if (Test-Path $runKey) {
   $runProps = Get-ItemProperty $runKey
-  $runProps.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | Select-Object -First 20 | ForEach-Object {
+  $runProps.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | Select-Object -First 25 | ForEach-Object {
     $items += [pscustomobject]@{
       category = 'Startup Program'
       name = $_.Name
       detail = [string]$_.Value
       risk = 'info'
+      pid = $null
     }
   }
 }
@@ -324,24 +369,148 @@ $items | ConvertTo-Json -Depth 4 -Compress
             name: item["name"].as_str().unwrap_or("Unknown").to_string(),
             detail: item["detail"].as_str().unwrap_or("").to_string(),
             risk: item["risk"].as_str().unwrap_or("info").to_string(),
+            pid: item["pid"].as_u64().map(|p| p as u32),
         })
         .collect()
 }
 
-// Measure total bytes inside the current user's safe %TEMP% folder.
-fn measure_temp_bytes() -> u64 {
-    let temp = std::env::temp_dir();
-    let mut total: u64 = 0;
-    if let Ok(entries) = fs::read_dir(temp) {
+// Inspect total/used RAM and the top memory-using non-system user applications.
+fn collect_ram_and_processes() -> (f64, f64, Vec<HeavyProcess>) {
+    let my_pid = std::process::id();
+    let script = format!(
+        r#"
+$ErrorActionPreference = 'SilentlyContinue'
+$os = Get-CimInstance Win32_OperatingSystem
+$totalGb = [math]::Round($os.TotalVisibleMemorySize / 1MB, 1)
+$usedGb = [math]::Round(($os.TotalVisibleMemorySize - $os.FreePhysicalMemory) / 1MB, 1)
+
+# Never list core Windows system processes or CyberWarden itself.
+$protected = @('system','idle','registry','smss','csrss','wininit','services','lsass','svchost','dwm','explorer','winlogon','fontdrvhost','sihost','taskhostw','ctfmon','searchhost','startmenuexperiencehost','shellexperiencehost','msmpeng','securityhealthservice','cyberwarden-desktop','msedgewebview2')
+$heavyApps = @('chrome','msedge','brave','firefox','discord','whatsapp','whatsapp.root','telegram','steam','steamwebhelper','riotclientservices','riotclientux','spotify','code','antigravity','cursor','ollama','node','python','anydesk','slack','teams','ms-teams','notion','obs64')
+
+$procs = Get-Process | Where-Object {{
+  $_.Id -ne {my_pid} -and $_.WorkingSet64 -gt 40MB -and ($protected -notcontains $_.ProcessName.ToLower())
+}} | Sort-Object WorkingSet64 -Descending | Select-Object -First 18 | ForEach-Object {{
+  $n = $_.ProcessName.ToLower()
+  [pscustomobject]@{{
+    pid = [int]$_.Id
+    name = $_.ProcessName
+    ramMb = [math]::Round($_.WorkingSet64 / 1MB, 1)
+    path = if ($_.Path) {{ [string]$_.Path }} else {{ '' }}
+    isHeavyApp = ($heavyApps -contains $n)
+  }}
+}}
+
+[pscustomobject]@{{
+  totalGb = $totalGb
+  usedGb = $usedGb
+  procs = @($procs)
+}} | ConvertTo-Json -Depth 4 -Compress
+"#
+    );
+    let raw = run_ps(&script);
+    if raw.is_empty() {
+        return (0.0, 0.0, Vec::new());
+    }
+    let parsed: Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(_) => return (0.0, 0.0, Vec::new()),
+    };
+    let total = parsed["totalGb"].as_f64().unwrap_or(0.0);
+    let used = parsed["usedGb"].as_f64().unwrap_or(0.0);
+    let procs = parsed["procs"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .map(|p| HeavyProcess {
+                    pid: p["pid"].as_u64().unwrap_or(0) as u32,
+                    name: p["name"].as_str().unwrap_or("App").to_string(),
+                    ram_mb: p["ramMb"].as_f64().unwrap_or(0.0),
+                    path: p["path"].as_str().unwrap_or("").to_string(),
+                    is_heavy_app: p["isHeavyApp"].as_bool().unwrap_or(false),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    (total, used, procs)
+}
+
+// Known safe cache folders (never deletes logins, bookmarks, passwords, or Windows system files).
+fn known_cache_targets() -> Vec<(&'static str, &'static str, PathBuf)> {
+    let mut targets = vec![("temp", "Windows User Temp Files (%TEMP%)", std::env::temp_dir())];
+    if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+        let base = PathBuf::from(&local_app);
+        targets.push((
+            "chrome",
+            "Google Chrome Cache (keeps logins & bookmarks)",
+            base.join("Google").join("Chrome").join("User Data").join("Default").join("Cache").join("Cache_Data"),
+        ));
+        targets.push((
+            "edge",
+            "Microsoft Edge Cache (keeps logins & bookmarks)",
+            base.join("Microsoft").join("Edge").join("User Data").join("Default").join("Cache").join("Cache_Data"),
+        ));
+        targets.push((
+            "brave",
+            "Brave Browser Cache (keeps logins & bookmarks)",
+            base.join("BraveSoftware").join("Brave-Browser").join("User Data").join("Default").join("Cache").join("Cache_Data"),
+        ));
+    }
+    if let Ok(roaming_app) = std::env::var("APPDATA") {
+        let base = PathBuf::from(&roaming_app);
+        targets.push((
+            "discord",
+            "Discord App Cache (keeps login)",
+            base.join("discord").join("Cache").join("Cache_Data"),
+        ));
+    }
+    targets
+}
+
+// Inspect a cache folder's total size, file count, and largest sample files so the user can preview before deleting.
+fn inspect_cache_dir(id: &str, label: &str, dir: &Path) -> Option<CacheCategory> {
+    if !dir.exists() || !dir.is_dir() {
+        return None;
+    }
+    let mut count: u64 = 0;
+    let mut total_bytes: u64 = 0;
+    let mut files: Vec<(u64, String, String)> = Vec::new();
+
+    if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
+            let p = entry.path();
             if let Ok(meta) = entry.metadata() {
                 if meta.is_file() {
-                    total = total.saturating_add(meta.len());
+                    let len = meta.len();
+                    count += 1;
+                    total_bytes = total_bytes.saturating_add(len);
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    files.push((len, name, p.to_string_lossy().to_string()));
                 }
             }
         }
     }
-    total
+
+    // Sort largest files first so the preview shows what is taking the most space.
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    let sample_files = files
+        .into_iter()
+        .take(12)
+        .map(|(len, name, path)| CacheFilePreview {
+            name,
+            path,
+            size_mb: (len as f64 / (1024.0 * 1024.0) * 100.0).round() / 100.0,
+        })
+        .collect();
+
+    Some(CacheCategory {
+        id: id.to_string(),
+        label: label.to_string(),
+        path: dir.to_string_lossy().to_string(),
+        file_count: count,
+        size_mb: (total_bytes as f64 / (1024.0 * 1024.0) * 10.0).round() / 10.0,
+        sample_files,
+    })
 }
 
 // Locate the bundled Node binary and cli.cjs sidecar, falling back to dev paths during development.
@@ -410,14 +579,94 @@ fn get_app_info(app: tauri::AppHandle) -> AppInfo {
     }
 }
 
-// Run a real Quick or Deep Full-PC system security scan (Windows Defender + Privacy/Spyware audit + Temp check).
+// Fast (~2 second) system snapshot: Privacy/Spyware audit, RAM/GPU heavy apps, and previewable safe caches.
+#[tauri::command]
+async fn get_system_snapshot() -> Result<SystemSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let privacy_items = collect_privacy_audit();
+        let (total_ram_gb, used_ram_gb, heavy_processes) = collect_ram_and_processes();
+        let caches: Vec<CacheCategory> = known_cache_targets()
+            .into_iter()
+            .filter_map(|(id, label, path)| inspect_cache_dir(id, label, &path))
+            .collect();
+
+        Ok(SystemSnapshot {
+            total_ram_gb,
+            used_ram_gb,
+            privacy_items,
+            heavy_processes,
+            caches,
+        })
+    })
+    .await
+    .map_err(|e| format!("Snapshot worker failed: {e}"))?
+}
+
+// Run a real Hotspot (~30-60s), Quick (~2-5 min), or Deep Full-PC Windows Defender antivirus scan.
 #[tauri::command]
 async fn run_system_scan(scan_type: String) -> Result<SystemScanOutput, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let mode = if scan_type == "full" { "full" } else { "quick" };
-        let arg_type = if mode == "full" { "2" } else { "1" };
+        let mode = match scan_type.as_str() {
+            "hotspot" => "hotspot",
+            "full" => "full",
+            _ => "quick",
+        };
 
-        let (defender_status, defender_summary) = if let Some(mp_cmd) = find_defender_cli() {
+        let Some(mp_cmd) = find_defender_cli() else {
+            return Ok(SystemScanOutput {
+                scan_type: mode.to_string(),
+                defender_status: "unavailable".into(),
+                defender_summary: "Windows Defender CLI (MpCmdRun.exe) was not found on this machine.".into(),
+                threats: Vec::new(),
+            });
+        };
+
+        // Hotspot mode scans the high-risk malware zones (Downloads, Desktop, Startup, %TEMP%) in ~30-60s.
+        let (defender_status, defender_summary) = if mode == "hotspot" {
+            let mut zones: Vec<PathBuf> = vec![std::env::temp_dir()];
+            if let Ok(profile) = std::env::var("USERPROFILE") {
+                let p = PathBuf::from(&profile);
+                zones.push(p.join("Downloads"));
+                zones.push(p.join("Desktop"));
+            }
+            if let Ok(appdata) = std::env::var("APPDATA") {
+                zones.push(
+                    PathBuf::from(appdata)
+                        .join("Microsoft")
+                        .join("Windows")
+                        .join("Start Menu")
+                        .join("Programs")
+                        .join("Startup"),
+                );
+            }
+
+            let mut found_threat = false;
+            let mut scanned_count = 0;
+            for zone in zones {
+                if !zone.exists() {
+                    continue;
+                }
+                scanned_count += 1;
+                let (st, _) = run_defender_scan(&zone);
+                if st == "threat" {
+                    found_threat = true;
+                }
+            }
+            if found_threat {
+                (
+                    "threat".to_string(),
+                    format!("Fast Hotspot Scan checked {scanned_count} high-risk malware zones and found threats!"),
+                )
+            } else {
+                (
+                    "clean".to_string(),
+                    format!(
+                        "Fast Hotspot Scan checked {scanned_count} high-risk zones (Downloads, Desktop, Startup, Temp): no viruses or malware found."
+                    ),
+                )
+            }
+        } else {
+            let arg_type = if mode == "full" { "2" } else { "1" };
             let mut cmd = Command::new(mp_cmd);
             cmd.args(["-Scan", "-ScanType", arg_type, "-DisableRemediation"]);
             hide_window(&mut cmd);
@@ -455,24 +704,14 @@ async fn run_system_scan(scan_type: String) -> Result<SystemScanOutput, String> 
                 }
                 Err(e) => ("unavailable".to_string(), format!("Could not run Windows Defender: {e}")),
             }
-        } else {
-            (
-                "unavailable".to_string(),
-                "Windows Defender CLI (MpCmdRun.exe) was not found on this machine.".to_string(),
-            )
         };
 
         let threats = fetch_defender_threats();
-        let privacy_items = collect_privacy_audit();
-        let cleanable_temp_mb = (measure_temp_bytes() as f64 / (1024.0 * 1024.0) * 10.0).round() / 10.0;
-
         Ok(SystemScanOutput {
             scan_type: mode.to_string(),
             defender_status,
             defender_summary,
             threats,
-            privacy_items,
-            cleanable_temp_mb,
         })
     })
     .await
@@ -505,6 +744,60 @@ async fn remediate_system_threats() -> Result<String, String> {
     })
     .await
     .map_err(|e| format!("Remediation worker failed: {e}"))?
+}
+
+// Close user-selected running processes (by PID) to free RAM and GPU memory.
+#[tauri::command]
+async fn kill_processes(pids: Vec<u32>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let my_pid = std::process::id();
+        let mut closed = 0u32;
+        for pid in pids {
+            if pid == 0 || pid == my_pid {
+                continue;
+            }
+            let mut cmd = Command::new("taskkill");
+            cmd.args(["/PID", &pid.to_string(), "/F", "/T"]);
+            hide_window(&mut cmd);
+            if let Ok(out) = cmd.output() {
+                if out.status.success() {
+                    closed += 1;
+                }
+            }
+        }
+        Ok(format!(
+            "Closed {closed} app process{}. RAM and GPU memory freed.",
+            if closed == 1 { "" } else { "es" }
+        ))
+    })
+    .await
+    .map_err(|e| format!("Process closer failed: {e}"))?
+}
+
+// Remove a user-confirmed startup entry from HKCU\...\Run so it no longer auto-launches with Windows.
+#[tauri::command]
+fn disable_startup_item(name: String) -> Result<String, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("Missing startup item name.".into());
+    }
+    let mut cmd = Command::new("reg");
+    cmd.args([
+        "delete",
+        r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+        "/v",
+        trimmed,
+        "/f",
+    ]);
+    hide_window(&mut cmd);
+    let out = cmd
+        .output()
+        .map_err(|e| format!("Could not update Windows Registry: {e}"))?;
+    if out.status.success() {
+        Ok(format!("Disabled startup entry: {trimmed}"))
+    } else {
+        Err(format!("Could not disable startup entry '{trimmed}' (it may already be removed)."))
+    }
 }
 
 // Move a flagged file into CyberWarden's non-executable quarantine folder (or delete if requested).
@@ -549,38 +842,43 @@ fn quarantine_or_delete_file(file_path: String, delete_permanently: bool) -> Res
     Ok(format!("Quarantined safely to {}", dest.to_string_lossy()))
 }
 
-// Safely remove unlocked temporary files from the current user's %TEMP% directory.
+// Safely remove unlocked files from ONLY the user-checked cache buckets (temp, chrome, edge, brave, discord).
 #[tauri::command]
-async fn clean_temp_files() -> Result<CleanResult, String> {
+async fn clean_selected_caches(ids: Vec<String>) -> Result<CleanResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let temp = std::env::temp_dir();
         let mut files_removed: u64 = 0;
         let mut bytes_freed: u64 = 0;
-        if let Ok(entries) = fs::read_dir(temp) {
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if p.is_file() {
-                    let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-                    if fs::remove_file(&p).is_ok() {
-                        files_removed += 1;
-                        bytes_freed = bytes_freed.saturating_add(size);
+
+        for (id, _label, dir) in known_cache_targets() {
+            if !ids.iter().any(|x| x == id) || !dir.exists() {
+                continue;
+            }
+            if let Ok(entries) = fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.is_file() {
+                        let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                        if fs::remove_file(&p).is_ok() {
+                            files_removed += 1;
+                            bytes_freed = bytes_freed.saturating_add(size);
+                        }
                     }
                 }
             }
         }
+
         Ok(CleanResult {
             files_removed,
             freed_mb: (bytes_freed as f64 / (1024.0 * 1024.0) * 10.0).round() / 10.0,
         })
     })
     .await
-    .map_err(|e| format!("Temp cleaner failed: {e}"))?
+    .map_err(|e| format!("Cache cleaner failed: {e}"))?
 }
 
 // Run CyberWarden (and optional Windows Defender malware scan) on a local folder or single file.
 #[tauri::command]
 async fn run_scan(app: tauri::AppHandle, request: ScanRequest) -> Result<ScanOutput, String> {
-    // Run blocking scan work on a worker thread so the desktop window stays responsive.
     tauri::async_runtime::spawn_blocking(move || {
         let target_path = PathBuf::from(request.target.trim());
         if request.target.trim().is_empty() || !target_path.exists() {
@@ -594,7 +892,6 @@ async fn run_scan(app: tauri::AppHandle, request: ScanRequest) -> Result<ScanOut
         let (node_bin, cli_script) = resolve_engine(&app)?;
         let target_str = target_path.to_string_lossy().to_string();
 
-        // Create unique temp directory for report outputs (and single-file staging if scanning one file).
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis())
@@ -602,7 +899,6 @@ async fn run_scan(app: tauri::AppHandle, request: ScanRequest) -> Result<ScanOut
         let temp_dir = std::env::temp_dir().join(format!("cyberwarden-scan-{stamp}"));
         fs::create_dir_all(&temp_dir).map_err(|e| format!("Could not create temp dir: {e}"))?;
 
-        // If the user picked a single file, stage a copy inside a temp folder so CyberWarden scans just that file.
         let scan_dir = if is_file {
             let staged_dir = temp_dir.join("single-file");
             fs::create_dir_all(&staged_dir)
@@ -623,7 +919,6 @@ async fn run_scan(app: tauri::AppHandle, request: ScanRequest) -> Result<ScanOut
         let json_str = json_path.to_string_lossy().to_string();
         let html_str = html_path.to_string_lossy().to_string();
 
-        // Build CLI args for the JSON report.
         let mut json_args: Vec<&str> = vec![
             "scan",
             "--path",
@@ -640,7 +935,6 @@ async fn run_scan(app: tauri::AppHandle, request: ScanRequest) -> Result<ScanOut
         }
         exec_cli(&node_bin, &cli_script, &json_args)?;
 
-        // Build CLI args for the interactive offline HTML dashboard.
         let mut html_args: Vec<&str> = vec![
             "scan",
             "--path",
@@ -657,21 +951,18 @@ async fn run_scan(app: tauri::AppHandle, request: ScanRequest) -> Result<ScanOut
         }
         exec_cli(&node_bin, &cli_script, &html_args)?;
 
-        // Run optional Windows Defender malware/virus check on the original file or folder.
         let (malware_status, malware_details) = if request.run_malware_scan {
             run_defender_scan(&target_path)
         } else {
             ("skipped".into(), "Malware scan is turned off in Settings.".into())
         };
 
-        // Compute SHA-256 hash when scanning a single file.
         let sha256 = if is_file {
             compute_sha256(&target_path)
         } else {
             None
         };
 
-        // Read both generated files and clean up the temporary folder immediately.
         let raw_json = fs::read_to_string(&json_path)
             .map_err(|e| format!("Could not read scan JSON: {e}"))?;
         let dashboard_html = fs::read_to_string(&html_path)
@@ -710,7 +1001,7 @@ async fn run_scan(app: tauri::AppHandle, request: ScanRequest) -> Result<ScanOut
     .map_err(|e| format!("Scan worker failed: {e}"))?
 }
 
-// Save an HTML or JSON report to a user-chosen file path.
+// Save an HTML, Markdown, or JSON report to a user-chosen file path.
 #[tauri::command]
 fn export_report_file(content: String, output_path: String) -> Result<String, String> {
     if output_path.trim().is_empty() {
@@ -734,11 +1025,14 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             get_app_info,
+            get_system_snapshot,
             run_scan,
             run_system_scan,
             remediate_system_threats,
+            kill_processes,
+            disable_startup_item,
             quarantine_or_delete_file,
-            clean_temp_files,
+            clean_selected_caches,
             export_report_file
         ])
         .run(tauri::generate_context!())
