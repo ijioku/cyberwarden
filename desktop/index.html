@@ -13,14 +13,17 @@
         <div class="logo" aria-hidden="true">🛡️</div>
         <div>
           <h1>CyberWarden</h1>
-          <p class="subtitle" id="appVersion">Security scanner for AI setups &amp; web apps</p>
+          <p class="subtitle" id="appVersion">Security &amp; malware scanner for AI setups, code &amp; files</p>
         </div>
       </div>
 
-      <div class="theme-switch" role="group" aria-label="Theme">
-        <button type="button" data-theme-choice="system" aria-pressed="true">System</button>
-        <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
-        <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
+      <div class="topbar-actions">
+        <div class="theme-switch" role="group" aria-label="Theme">
+          <button type="button" data-theme-choice="system" aria-pressed="true">System</button>
+          <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
+          <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
+        </div>
+        <button type="button" id="settingsBtn" class="btn secondary" title="Global Settings">⚙ Settings</button>
       </div>
     </header>
 
@@ -28,26 +31,33 @@
       <div class="scan-beam" aria-hidden="true"></div>
 
       <div class="picker-row">
-        <label class="field-label" for="folderInput">Project folder to scan</label>
+        <label class="field-label" for="targetInput">Project folder or single file to scan</label>
         <div class="picker-controls">
           <input
-            id="folderInput"
+            id="targetInput"
             type="text"
-            placeholder="Pick a project folder (e.g. C:\dev\my-website)"
+            placeholder="Pick a project folder (e.g. C:\dev\my-website) or any single file"
             autocomplete="off"
           />
-          <button type="button" id="browseBtn" class="btn secondary">Choose Folder</button>
+          <button type="button" id="browseFolderBtn" class="btn secondary">Choose Folder</button>
+          <button type="button" id="browseFileBtn" class="btn secondary">Choose File</button>
           <button type="button" id="scanBtn" class="btn primary">Run Security Scan</button>
         </div>
       </div>
 
       <div class="options-row">
-        <label class="toggle">
-          <input id="webToggle" type="checkbox" checked />
-          <span>Also scan website &amp; web-app code (<code>--web</code>)</span>
-        </label>
+        <div class="toggle-group">
+          <label class="toggle">
+            <input id="webToggle" type="checkbox" checked />
+            <span>Scan website &amp; app code (<code>--web</code>)</span>
+          </label>
+          <label class="toggle">
+            <input id="malwareToggle" type="checkbox" checked />
+            <span>Virus &amp; malware check (Windows Defender)</span>
+          </label>
+        </div>
 
-        <label class="severity-field">
+        <label class="severity-field" title="Only show problems at or above this urgency level">
           <span>Minimum severity</span>
           <select id="severitySelect">
             <option value="info">Info (everything)</option>
@@ -65,9 +75,14 @@
       </div>
 
       <div id="statusBar" class="status-bar" role="status" aria-live="polite">
-        Pick a folder and click <strong>Run Security Scan</strong>. Everything runs offline on your PC.
+        Pick a folder or file and click <strong>Run Security Scan</strong>. Runs locally on your PC.
       </div>
     </section>
+
+    <div id="emptyScanNotice" class="notice-banner hidden">
+      <strong>0 scannable code/config files found here.</strong>
+      If you picked a subfolder like <code>.vscode</code> or an empty folder, pick your main project folder instead (e.g. <code>C:\dev\arizen</code>).
+    </div>
 
     <section id="resultHeader" class="result-bar hidden">
       <div class="grade-group">
@@ -79,21 +94,24 @@
             <span id="filesScanned">0 files scanned</span>
           </div>
           <div class="chips" id="severityChips"></div>
+          <div class="malware-line" id="malwareLine"></div>
         </div>
       </div>
 
       <div class="result-actions">
-        <button type="button" id="exportBtn" class="btn secondary">Export Offline HTML Report</button>
+        <button type="button" id="vtBtn" class="btn secondary hidden">Check Hash on VirusTotal</button>
+        <button type="button" id="exportJsonBtn" class="btn secondary">Export JSON</button>
+        <button type="button" id="exportHtmlBtn" class="btn secondary">Export Offline HTML</button>
       </div>
     </section>
 
     <main class="report-stage">
       <div id="emptyState" class="empty-state">
-        <h2>Ready to inspect your project</h2>
+        <h2>Ready to inspect your project or file</h2>
         <p>
-          CyberWarden checks <strong>274 security rules</strong> across leaked API keys, AI agent
-          permissions, hooks, MCP servers, Defense-in-Depth rules (webhooks, uploads, NDPA), and
-          website bugs (SQL injection, XSS, weak passwords).
+          CyberWarden runs <strong>274 code &amp; AI-setup security checks</strong> (leaked API keys,
+          SQL injection, XSS, risky hooks, MCP servers, prompt injection) plus a real
+          <strong>Windows Defender malware &amp; virus scan</strong>.
         </p>
       </div>
 
@@ -101,9 +119,79 @@
         id="dashboardFrame"
         class="dashboard-frame hidden"
         title="CyberWarden Interactive Report"
-        sandbox="allow-scripts"
+        sandbox="allow-scripts allow-same-origin allow-modals allow-downloads"
       ></iframe>
     </main>
+  </div>
+
+  <div id="settingsOverlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="settingsTitle">Global Settings</h2>
+        <button type="button" id="closeSettingsBtn" class="btn secondary">Close</button>
+      </div>
+      <p class="modal-note">All settings save automatically and apply every time you open CyberWarden.</p>
+
+      <div class="settings-list">
+        <label class="setting-row">
+          <div>
+            <strong>Appearance Theme</strong>
+            <span>Applies to both CyberWarden and the embedded report dashboard.</span>
+          </div>
+          <select id="settingTheme">
+            <option value="system">System (Match Windows)</option>
+            <option value="dark">Dark</option>
+            <option value="light">Light</option>
+          </select>
+        </label>
+
+        <label class="setting-row">
+          <div>
+            <strong>Default Minimum Severity</strong>
+            <span>Controls which alert levels appear in scan results by default.</span>
+          </div>
+          <select id="settingSeverity">
+            <option value="info">Info (everything)</option>
+            <option value="low">Low &amp; above</option>
+            <option value="medium">Medium &amp; above</option>
+            <option value="high">High &amp; Critical</option>
+            <option value="critical">Critical only</option>
+          </select>
+        </label>
+
+        <label class="setting-row">
+          <div>
+            <strong>Scan Website &amp; App Code (<code>--web</code>)</strong>
+            <span>Check JavaScript, TypeScript, HTML, Python, and backend files by default.</span>
+          </div>
+          <input id="settingWeb" type="checkbox" />
+        </label>
+
+        <label class="setting-row">
+          <div>
+            <strong>Windows Defender Virus &amp; Malware Scan</strong>
+            <span>Run a read-only Windows Defender check on every scanned file or folder.</span>
+          </div>
+          <input id="settingMalware" type="checkbox" />
+        </label>
+
+        <label class="setting-row">
+          <div>
+            <strong>Auto-open Exported HTML Report</strong>
+            <span>Open the saved HTML dashboard in your browser right after exporting.</span>
+          </div>
+          <input id="settingAutoOpen" type="checkbox" />
+        </label>
+
+        <div class="setting-row">
+          <div>
+            <strong>Recent Scan History</strong>
+            <span>Clear the quick-pick recent paths saved on this PC.</span>
+          </div>
+          <button type="button" id="clearHistoryBtn" class="btn secondary">Clear History</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <script type="module" src="/src/main.ts"></script>

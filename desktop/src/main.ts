@@ -1,10 +1,12 @@
 // Frontend controller for CyberWarden Desktop (Tauri v2).
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 
 // Scan output returned by the Rust backend.
 interface ScanOutput {
-  folder: string;
+  target: string;
+  isFile: boolean;
   web: boolean;
   minSeverity: string;
   grade: string;
@@ -17,61 +19,163 @@ interface ScanOutput {
   info: number;
   filesScanned: number;
   dashboardHtml: string;
+  rawJson: string;
+  sha256: string | null;
+  malwareStatus: string;
+  malwareDetails: string;
 }
 
 // App metadata returned by get_app_info.
 interface AppInfo {
   version: string;
   engineReady: boolean;
+  defenderAvailable: boolean;
 }
 
-// Local storage keys for theme and recent folder history.
-const THEME_KEY = "cw_desktop_theme";
-const RECENT_KEY = "cw_desktop_recent_folders";
+// Persistent global settings saved on this PC.
+interface GlobalSettings {
+  theme: "system" | "dark" | "light";
+  web: boolean;
+  minSeverity: "info" | "low" | "medium" | "high" | "critical";
+  runMalwareScan: boolean;
+  autoOpenExport: boolean;
+}
 
-// Cache DOM element references once on startup.
+// Default global settings for first launch.
+const DEFAULT_SETTINGS: GlobalSettings = {
+  theme: "system",
+  web: true,
+  minSeverity: "low",
+  runMalwareScan: true,
+  autoOpenExport: false,
+};
+
+// Local storage keys for settings and recent paths.
+const SETTINGS_KEY = "cw_desktop_global_settings";
+const RECENT_KEY = "cw_desktop_recent_paths";
+
+// Cache DOM references once on startup.
 const appVersionEl = document.getElementById("appVersion") as HTMLElement;
-const folderInput = document.getElementById("folderInput") as HTMLInputElement;
-const browseBtn = document.getElementById("browseBtn") as HTMLButtonElement;
+const targetInput = document.getElementById("targetInput") as HTMLInputElement;
+const browseFolderBtn = document.getElementById("browseFolderBtn") as HTMLButtonElement;
+const browseFileBtn = document.getElementById("browseFileBtn") as HTMLButtonElement;
 const scanBtn = document.getElementById("scanBtn") as HTMLButtonElement;
 const webToggle = document.getElementById("webToggle") as HTMLInputElement;
+const malwareToggle = document.getElementById("malwareToggle") as HTMLInputElement;
 const severitySelect = document.getElementById("severitySelect") as HTMLSelectElement;
 const recentWrap = document.getElementById("recentWrap") as HTMLElement;
 const recentList = document.getElementById("recentList") as HTMLElement;
 const statusBar = document.getElementById("statusBar") as HTMLElement;
+const emptyScanNotice = document.getElementById("emptyScanNotice") as HTMLElement;
 const resultHeader = document.getElementById("resultHeader") as HTMLElement;
 const gradeBadge = document.getElementById("gradeBadge") as HTMLElement;
 const scoreValue = document.getElementById("scoreValue") as HTMLElement;
 const filesScannedEl = document.getElementById("filesScanned") as HTMLElement;
 const severityChips = document.getElementById("severityChips") as HTMLElement;
-const exportBtn = document.getElementById("exportBtn") as HTMLButtonElement;
+const malwareLine = document.getElementById("malwareLine") as HTMLElement;
+const vtBtn = document.getElementById("vtBtn") as HTMLButtonElement;
+const exportJsonBtn = document.getElementById("exportJsonBtn") as HTMLButtonElement;
+const exportHtmlBtn = document.getElementById("exportHtmlBtn") as HTMLButtonElement;
 const emptyState = document.getElementById("emptyState") as HTMLElement;
 const dashboardFrame = document.getElementById("dashboardFrame") as HTMLIFrameElement;
 
-// Keep the latest generated dashboard HTML in memory for one-click export.
-let latestDashboardHtml = "";
-let latestFolder = "";
+// Settings modal elements.
+const settingsBtn = document.getElementById("settingsBtn") as HTMLButtonElement;
+const settingsOverlay = document.getElementById("settingsOverlay") as HTMLElement;
+const closeSettingsBtn = document.getElementById("closeSettingsBtn") as HTMLButtonElement;
+const settingTheme = document.getElementById("settingTheme") as HTMLSelectElement;
+const settingSeverity = document.getElementById("settingSeverity") as HTMLSelectElement;
+const settingWeb = document.getElementById("settingWeb") as HTMLInputElement;
+const settingMalware = document.getElementById("settingMalware") as HTMLInputElement;
+const settingAutoOpen = document.getElementById("settingAutoOpen") as HTMLInputElement;
+const clearHistoryBtn = document.getElementById("clearHistoryBtn") as HTMLButtonElement;
 
-// Apply the chosen theme ("system", "dark", or "light") and persist it.
-function applyTheme(choice: string): void {
-  const valid = choice === "dark" || choice === "light" ? choice : "system";
-  if (valid === "system") {
-    document.documentElement.removeAttribute("data-theme");
-  } else {
-    document.documentElement.setAttribute("data-theme", valid);
-  }
+// Keep the latest scan result in memory for export and VirusTotal lookup.
+let currentSettings: GlobalSettings = loadSettings();
+let latestOutput: ScanOutput | null = null;
+
+// Load saved global settings from localStorage with safe fallbacks.
+function loadSettings(): GlobalSettings {
   try {
-    localStorage.setItem(THEME_KEY, valid);
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return { ...DEFAULT_SETTINGS };
+    const parsed = JSON.parse(raw) as Partial<GlobalSettings>;
+    return {
+      theme: parsed.theme === "dark" || parsed.theme === "light" ? parsed.theme : "system",
+      web: typeof parsed.web === "boolean" ? parsed.web : DEFAULT_SETTINGS.web,
+      minSeverity:
+        parsed.minSeverity && ["info", "low", "medium", "high", "critical"].includes(parsed.minSeverity)
+          ? parsed.minSeverity
+          : DEFAULT_SETTINGS.minSeverity,
+      runMalwareScan:
+        typeof parsed.runMalwareScan === "boolean"
+          ? parsed.runMalwareScan
+          : DEFAULT_SETTINGS.runMalwareScan,
+      autoOpenExport:
+        typeof parsed.autoOpenExport === "boolean"
+          ? parsed.autoOpenExport
+          : DEFAULT_SETTINGS.autoOpenExport,
+    };
   } catch {
-    // Ignore storage errors in restricted environments.
+    return { ...DEFAULT_SETTINGS };
   }
-  document.querySelectorAll<HTMLButtonElement>("[data-theme-choice]").forEach((btn) => {
-    btn.setAttribute("aria-pressed", String(btn.dataset.themeChoice === valid));
-  });
 }
 
-// Read saved recent folders from localStorage.
-function loadRecentFolders(): string[] {
+// Save updated global settings to localStorage.
+function saveSettings(next: GlobalSettings): void {
+  currentSettings = next;
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors in restricted contexts.
+  }
+}
+
+// Sync the chosen theme into the embedded dashboard iframe so top and bottom always match.
+function syncIframeTheme(theme: "system" | "dark" | "light"): void {
+  try {
+    const doc = dashboardFrame.contentDocument;
+    if (!doc) return;
+    doc.documentElement.setAttribute("data-theme", theme);
+    doc.querySelectorAll<HTMLButtonElement>(".seg button").forEach((btn) => {
+      btn.setAttribute("aria-pressed", String(btn.dataset.theme === theme));
+    });
+  } catch {
+    // Iframe not loaded yet; onload handler will sync it.
+  }
+}
+
+// Apply theme to the main window, top buttons, Settings dropdown, and embedded dashboard.
+function applyTheme(choice: "system" | "dark" | "light"): void {
+  if (choice === "system") {
+    document.documentElement.removeAttribute("data-theme");
+  } else {
+    document.documentElement.setAttribute("data-theme", choice);
+  }
+  document.querySelectorAll<HTMLButtonElement>("[data-theme-choice]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", String(btn.dataset.themeChoice === choice));
+  });
+  settingTheme.value = choice;
+  syncIframeTheme(choice);
+  saveSettings({ ...currentSettings, theme: choice });
+}
+
+// Apply all saved settings to the main scan controls and Settings modal inputs.
+function syncControlsFromSettings(): void {
+  webToggle.checked = currentSettings.web;
+  malwareToggle.checked = currentSettings.runMalwareScan;
+  severitySelect.value = currentSettings.minSeverity;
+
+  settingTheme.value = currentSettings.theme;
+  settingSeverity.value = currentSettings.minSeverity;
+  settingWeb.checked = currentSettings.web;
+  settingMalware.checked = currentSettings.runMalwareScan;
+  settingAutoOpen.checked = currentSettings.autoOpenExport;
+  applyTheme(currentSettings.theme);
+}
+
+// Read saved recent paths from localStorage.
+function loadRecentPaths(): string[] {
   try {
     const raw = localStorage.getItem(RECENT_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
@@ -81,33 +185,33 @@ function loadRecentFolders(): string[] {
   }
 }
 
-// Save a newly scanned folder at the front of the recent list (max 5).
-function rememberFolder(folder: string): void {
-  const next = [folder, ...loadRecentFolders().filter((f) => f !== folder)].slice(0, 5);
+// Save a newly scanned path at the front of the recent list (max 5).
+function rememberPath(targetPath: string): void {
+  const next = [targetPath, ...loadRecentPaths().filter((p) => p !== targetPath)].slice(0, 5);
   try {
     localStorage.setItem(RECENT_KEY, JSON.stringify(next));
   } catch {
     // Ignore storage errors.
   }
-  renderRecentFolders(next);
+  renderRecentPaths(next);
 }
 
-// Draw clickable recent-folder pills underneath the options row.
-function renderRecentFolders(folders: string[]): void {
+// Draw clickable recent-path pills underneath the options row.
+function renderRecentPaths(paths: string[]): void {
   recentList.innerHTML = "";
-  if (folders.length === 0) {
+  if (paths.length === 0) {
     recentWrap.classList.add("hidden");
     return;
   }
   recentWrap.classList.remove("hidden");
-  for (const folder of folders) {
+  for (const item of paths) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "recent-chip";
-    btn.title = folder;
-    btn.textContent = folder;
+    btn.title = item;
+    btn.textContent = item;
     btn.addEventListener("click", () => {
-      folderInput.value = folder;
+      targetInput.value = item;
     });
     recentList.appendChild(btn);
   }
@@ -119,27 +223,33 @@ function setStatus(message: string, isError = false): void {
   statusBar.classList.toggle("error", isError);
 }
 
-// Render summary counts and embed the full offline HTML dashboard.
+// Render summary counts, Windows Defender malware status, and the embedded offline dashboard.
 function renderScanResult(result: ScanOutput): void {
-  latestDashboardHtml = result.dashboardHtml;
-  latestFolder = result.folder;
+  latestOutput = result;
+
+  // Warn clearly if 0 code/config files matched (for example, an empty folder or .vscode).
+  emptyScanNotice.classList.toggle("hidden", result.filesScanned > 0 || result.isFile);
 
   gradeBadge.textContent = result.grade;
   gradeBadge.className = "grade-badge";
   if (result.grade === "C") gradeBadge.classList.add("warn");
-  if (result.grade === "D" || result.grade === "F") gradeBadge.classList.add("bad");
+  if (result.grade === "D" || result.grade === "F" || result.malwareStatus === "threat") {
+    gradeBadge.classList.add("bad");
+  }
 
   scoreValue.textContent = String(Math.round(result.score));
-  filesScannedEl.textContent = `${result.filesScanned} file${result.filesScanned === 1 ? "" : "s"} scanned`;
+  filesScannedEl.textContent = result.isFile
+    ? `1 file scanned${result.sha256 ? ` • SHA-256: ${result.sha256.slice(0, 12)}...` : ""}`
+    : `${result.filesScanned} file${result.filesScanned === 1 ? "" : "s"} scanned`;
 
-  // Build severity count pills cleanly using DOM APIs.
+  // Build severity count pills safely via DOM APIs.
   severityChips.innerHTML = "";
   const items: Array<{ label: string; cls: string }> = [];
   if (result.critical > 0) items.push({ label: `${result.critical} Critical`, cls: "crit" });
   if (result.high > 0) items.push({ label: `${result.high} High`, cls: "high" });
   if (result.medium > 0) items.push({ label: `${result.medium} Medium`, cls: "med" });
   if (result.low > 0) items.push({ label: `${result.low} Low`, cls: "" });
-  if (items.length === 0) items.push({ label: "No issues at this severity", cls: "ok" });
+  if (items.length === 0) items.push({ label: "No code issues at this severity", cls: "ok" });
 
   for (const item of items) {
     const span = document.createElement("span");
@@ -148,6 +258,21 @@ function renderScanResult(result: ScanOutput): void {
     severityChips.appendChild(span);
   }
 
+  // Show Windows Defender malware scan status clearly.
+  malwareLine.className = "malware-line";
+  if (result.malwareStatus === "clean") {
+    malwareLine.classList.add("clean");
+    malwareLine.textContent = `🛡 Malware Scan: Clean — ${result.malwareDetails}`;
+  } else if (result.malwareStatus === "threat") {
+    malwareLine.classList.add("threat");
+    malwareLine.textContent = `⚠ Malware Scan: THREAT DETECTED — ${result.malwareDetails}`;
+  } else {
+    malwareLine.textContent = `🛡 Malware Scan: ${result.malwareDetails}`;
+  }
+
+  // Show VirusTotal hash button whenever a single file was scanned and hashed.
+  vtBtn.classList.toggle("hidden", !result.sha256);
+
   resultHeader.classList.remove("hidden");
   emptyState.classList.add("hidden");
   dashboardFrame.classList.remove("hidden");
@@ -155,108 +280,218 @@ function renderScanResult(result: ScanOutput): void {
 }
 
 // Open native Windows folder chooser dialog.
-async function handleBrowse(): Promise<void> {
+async function handleBrowseFolder(): Promise<void> {
   try {
     const picked = await open({ directory: true, multiple: false, title: "Choose project folder to scan" });
     if (typeof picked === "string" && picked.trim()) {
-      folderInput.value = picked;
-      setStatus(`Selected: ${picked}`);
+      targetInput.value = picked;
+      setStatus(`Selected folder: ${picked}`);
     }
   } catch (err) {
     setStatus(`Could not open folder picker: ${String(err)}`, true);
   }
 }
 
-// Invoke the Rust backend to scan the selected folder.
+// Open native Windows single-file chooser dialog.
+async function handleBrowseFile(): Promise<void> {
+  try {
+    const picked = await open({ directory: false, multiple: false, title: "Choose a file to scan" });
+    if (typeof picked === "string" && picked.trim()) {
+      targetInput.value = picked;
+      setStatus(`Selected file: ${picked}`);
+    }
+  } catch (err) {
+    setStatus(`Could not open file picker: ${String(err)}`, true);
+  }
+}
+
+// Invoke the Rust backend to scan the selected folder or file.
 async function handleScan(): Promise<void> {
-  const folder = folderInput.value.trim();
-  if (!folder) {
-    setStatus("Please choose a folder first.", true);
+  const target = targetInput.value.trim();
+  if (!target) {
+    setStatus("Please choose a folder or file first.", true);
     return;
   }
 
+  // Save current quick-toggle choices globally so they stick next time.
+  saveSettings({
+    ...currentSettings,
+    web: webToggle.checked,
+    runMalwareScan: malwareToggle.checked,
+    minSeverity: severitySelect.value as GlobalSettings["minSeverity"],
+  });
+
   scanBtn.disabled = true;
-  browseBtn.disabled = true;
+  browseFolderBtn.disabled = true;
+  browseFileBtn.disabled = true;
   scanBtn.textContent = "Scanning...";
-  setStatus(`Scanning ${folder}...`);
+  setStatus(`Scanning ${target}...`);
 
   try {
     const output = await invoke<ScanOutput>("run_scan", {
       request: {
-        folder,
+        target,
         web: webToggle.checked,
         minSeverity: severitySelect.value,
+        runMalwareScan: malwareToggle.checked,
       },
     });
-    rememberFolder(output.folder);
+    rememberPath(output.target);
     renderScanResult(output);
     setStatus(
-      `Done: Grade ${output.grade} (${Math.round(output.score)}/100) — ${output.totalFindings} finding${
+      `Done: Grade ${output.grade} (${Math.round(output.score)}/100) — ${output.totalFindings} code finding${
         output.totalFindings === 1 ? "" : "s"
-      }.`
+      } • Malware: ${output.malwareStatus}.`
     );
   } catch (err) {
     setStatus(String(err), true);
   } finally {
     scanBtn.disabled = false;
-    browseBtn.disabled = false;
+    browseFolderBtn.disabled = false;
+    browseFileBtn.disabled = false;
     scanBtn.textContent = "Run Security Scan";
   }
 }
 
-// Save the current offline HTML dashboard to a user-chosen file.
-async function handleExport(): Promise<void> {
-  if (!latestDashboardHtml) return;
+// Helper to build a clean default filename for exports.
+function defaultExportBase(): string {
+  const raw = latestOutput?.target ?? "project";
+  return raw.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "project";
+}
+
+// Save the offline HTML dashboard to disk (and optionally open it in the browser).
+async function handleExportHtml(): Promise<void> {
+  if (!latestOutput?.dashboardHtml) return;
   try {
-    const defaultName = latestFolder
-      ? `${latestFolder.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "project"}-cyberwarden-report.html`
-      : "cyberwarden-report.html";
     const destination = await save({
       title: "Export Offline CyberWarden Report",
-      defaultPath: defaultName,
+      defaultPath: `${defaultExportBase()}-cyberwarden-report.html`,
       filters: [{ name: "HTML Report", extensions: ["html"] }],
     });
     if (!destination) return;
-    const saved = await invoke<string>("export_dashboard", {
-      html: latestDashboardHtml,
+    const saved = await invoke<string>("export_report_file", {
+      content: latestOutput.dashboardHtml,
       outputPath: destination,
     });
-    setStatus(`Report saved to ${saved}`);
+    setStatus(`HTML report saved to ${saved}`);
+    if (currentSettings.autoOpenExport) {
+      await openPath(saved);
+    }
   } catch (err) {
-    setStatus(`Export failed: ${String(err)}`, true);
+    setStatus(`HTML export failed: ${String(err)}`, true);
+  }
+}
+
+// Save the raw scan report as JSON using a native Windows save dialog.
+async function handleExportJson(): Promise<void> {
+  if (!latestOutput?.rawJson) return;
+  try {
+    const destination = await save({
+      title: "Export CyberWarden JSON Report",
+      defaultPath: `${defaultExportBase()}-cyberwarden-report.json`,
+      filters: [{ name: "JSON Report", extensions: ["json"] }],
+    });
+    if (!destination) return;
+    const saved = await invoke<string>("export_report_file", {
+      content: latestOutput.rawJson,
+      outputPath: destination,
+    });
+    setStatus(`JSON report saved to ${saved}`);
+  } catch (err) {
+    setStatus(`JSON export failed: ${String(err)}`, true);
+  }
+}
+
+// Open VirusTotal's public hash lookup page for the scanned file without uploading the file.
+async function handleVirusTotal(): Promise<void> {
+  if (!latestOutput?.sha256) return;
+  try {
+    await openUrl(`https://www.virustotal.com/gui/file/${latestOutput.sha256}`);
+  } catch (err) {
+    setStatus(`Could not open VirusTotal: ${String(err)}`, true);
   }
 }
 
 // Wire up UI events and load initial preferences on startup.
 async function init(): Promise<void> {
-  let savedTheme = "system";
-  try {
-    savedTheme = localStorage.getItem(THEME_KEY) || "system";
-  } catch {
-    // Keep system default.
-  }
-  applyTheme(savedTheme);
-  renderRecentFolders(loadRecentFolders());
+  syncControlsFromSettings();
+  renderRecentPaths(loadRecentPaths());
 
-  document.querySelectorAll<HTMLButtonElement>("[data-theme-choice]").forEach((btn) => {
-    btn.addEventListener("click", () => applyTheme(btn.dataset.themeChoice || "system"));
+  // Re-sync the dashboard theme right after every report renders inside the iframe.
+  dashboardFrame.addEventListener("load", () => {
+    syncIframeTheme(currentSettings.theme);
   });
 
-  browseBtn.addEventListener("click", handleBrowse);
+  // Top theme pill buttons.
+  document.querySelectorAll<HTMLButtonElement>("[data-theme-choice]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const choice = btn.dataset.themeChoice as GlobalSettings["theme"];
+      applyTheme(choice || "system");
+    });
+  });
+
+  // Main scan and export buttons.
+  browseFolderBtn.addEventListener("click", handleBrowseFolder);
+  browseFileBtn.addEventListener("click", handleBrowseFile);
   scanBtn.addEventListener("click", handleScan);
-  exportBtn.addEventListener("click", handleExport);
-  folderInput.addEventListener("keydown", (e) => {
+  exportHtmlBtn.addEventListener("click", handleExportHtml);
+  exportJsonBtn.addEventListener("click", handleExportJson);
+  vtBtn.addEventListener("click", handleVirusTotal);
+  targetInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") handleScan();
   });
 
+  // Settings modal open/close handlers.
+  settingsBtn.addEventListener("click", () => {
+    syncControlsFromSettings();
+    settingsOverlay.classList.remove("hidden");
+  });
+  closeSettingsBtn.addEventListener("click", () => settingsOverlay.classList.add("hidden"));
+  settingsOverlay.addEventListener("click", (e) => {
+    if (e.target === settingsOverlay) settingsOverlay.classList.add("hidden");
+  });
+
+  // Save each global setting immediately when changed in the Settings modal.
+  settingTheme.addEventListener("change", () => {
+    applyTheme(settingTheme.value as GlobalSettings["theme"]);
+  });
+  settingSeverity.addEventListener("change", () => {
+    const val = settingSeverity.value as GlobalSettings["minSeverity"];
+    severitySelect.value = val;
+    saveSettings({ ...currentSettings, minSeverity: val });
+  });
+  settingWeb.addEventListener("change", () => {
+    webToggle.checked = settingWeb.checked;
+    saveSettings({ ...currentSettings, web: settingWeb.checked });
+  });
+  settingMalware.addEventListener("change", () => {
+    malwareToggle.checked = settingMalware.checked;
+    saveSettings({ ...currentSettings, runMalwareScan: settingMalware.checked });
+  });
+  settingAutoOpen.addEventListener("change", () => {
+    saveSettings({ ...currentSettings, autoOpenExport: settingAutoOpen.checked });
+  });
+  clearHistoryBtn.addEventListener("click", () => {
+    try {
+      localStorage.removeItem(RECENT_KEY);
+    } catch {
+      // Ignore storage errors.
+    }
+    renderRecentPaths([]);
+    setStatus("Recent scan history cleared.");
+  });
+
+  // Query backend version, scanner engine, and Windows Defender status.
   try {
     const info = await invoke<AppInfo>("get_app_info");
-    appVersionEl.textContent = `v${info.version} • Offline security scanner for AI setups & web apps`;
+    appVersionEl.textContent = `v${info.version} • Offline security${
+      info.defenderAvailable ? " & Windows Defender malware" : ""
+    } scanner`;
     if (!info.engineReady) {
       setStatus("Scanner engine not found. Run `npm run build` in repo root first.", true);
     }
   } catch {
-    // Running inside plain browser preview without Tauri runtime.
+    // Plain browser preview without Tauri runtime.
   }
 }
 

@@ -11,6 +11,7 @@
   --crit: #b91c1c;
   --high: #c2410c;
   --med: #a16207;
+  --med-bg: #fef3c7;
   --good: #0f766e;
   --beam: rgba(15, 118, 110, 0.5);
   --font: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
@@ -31,6 +32,7 @@
     --crit: #f87171;
     --high: #fb923c;
     --med: #facc15;
+    --med-bg: #352a10;
     --good: #3fc9b8;
     --beam: rgba(63, 201, 184, 0.55);
     color-scheme: dark;
@@ -50,6 +52,7 @@
   --crit: #f87171;
   --high: #fb923c;
   --med: #facc15;
+  --med-bg: #352a10;
   --good: #3fc9b8;
   --beam: rgba(63, 201, 184, 0.55);
   color-scheme: dark;
@@ -70,22 +73,28 @@ body {
   font: 14px/1.5 var(--font);
 }
 
-/* Main vertical grid: header, scanner controls, optional result bar, expanding dashboard pane. */
+/* Main vertical grid: header, scanner controls, optional notice & result bar, expanding dashboard pane. */
 .shell {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  padding: 16px 20px;
-  gap: 12px;
+  padding: 14px 18px;
+  gap: 10px;
 }
 
-/* Top bar with brand on left and theme switch on right. */
+/* Top bar with brand on left and theme + Settings controls on right. */
 .topbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 /* Brand logo and title pair. */
@@ -187,7 +196,7 @@ h1 {
   }
 }
 
-/* Folder picker label and input row. */
+/* Folder/file picker label and input row. */
 .field-label {
   display: block;
   font-size: 12px;
@@ -203,7 +212,7 @@ h1 {
 }
 
 .picker-controls input {
-  flex: 1 1 280px;
+  flex: 1 1 260px;
   min-width: 0;
   padding: 9px 12px;
   border-radius: 9px;
@@ -216,7 +225,7 @@ h1 {
 /* Primary and secondary action buttons with snappy press feedback. */
 .btn {
   border-radius: 9px;
-  padding: 9px 14px;
+  padding: 8px 13px;
   font: 600 13px var(--font);
   cursor: pointer;
   border: 1px solid transparent;
@@ -243,7 +252,7 @@ h1 {
   border-color: var(--line);
 }
 
-/* Options row for --web toggle and minimum severity dropdown. */
+/* Options row for --web, malware scan, and minimum severity dropdown. */
 .options-row {
   display: flex;
   flex-wrap: wrap;
@@ -253,10 +262,16 @@ h1 {
   font-size: 13px;
 }
 
+.toggle-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
 .toggle {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   cursor: pointer;
 }
 
@@ -267,7 +282,8 @@ h1 {
   color: var(--muted);
 }
 
-.severity-field select {
+.severity-field select,
+.setting-row select {
   background: var(--bg);
   color: var(--fg);
   border: 1px solid var(--line);
@@ -276,7 +292,7 @@ h1 {
   font: 13px var(--font);
 }
 
-/* Recent folder shortcuts row. */
+/* Recent folder/file shortcuts row. */
 .recent-row {
   display: flex;
   flex-wrap: wrap;
@@ -320,6 +336,16 @@ h1 {
   font-weight: 600;
 }
 
+/* Helpful amber notice when a folder has 0 scannable files. */
+.notice-banner {
+  background: var(--med-bg);
+  border: 1px solid var(--med);
+  color: var(--fg);
+  border-radius: 10px;
+  padding: 8px 14px;
+  font-size: 12.5px;
+}
+
 /* Summary ribbon shown once a scan completes. */
 .result-bar {
   display: flex;
@@ -331,6 +357,12 @@ h1 {
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 10px 14px;
+}
+
+.result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .grade-group {
@@ -394,6 +426,23 @@ h1 {
 .chip.med { color: var(--med); }
 .chip.ok { color: var(--good); }
 
+/* Malware & SHA-256 status line below severity chips. */
+.malware-line {
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.malware-line.clean {
+  color: var(--good);
+  font-weight: 600;
+}
+
+.malware-line.threat {
+  color: var(--crit);
+  font-weight: 700;
+}
+
 /* Expanding lower pane holding either the empty state or the full offline dashboard iframe. */
 .report-stage {
   flex: 1 1 auto;
@@ -409,7 +458,7 @@ h1 {
 .empty-state {
   margin: auto;
   text-align: center;
-  max-width: 520px;
+  max-width: 540px;
   padding: 24px;
   color: var(--muted);
 }
@@ -425,6 +474,76 @@ h1 {
   height: 100%;
   border: 0;
   flex: 1 1 auto;
+}
+
+/* Global Settings modal backdrop and card. */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(8, 10, 16, 0.65);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  z-index: 40;
+}
+
+.modal-card {
+  width: min(560px, 100%);
+  max-height: 90vh;
+  overflow: auto;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.modal-header h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.modal-note {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.settings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.setting-row strong {
+  display: block;
+  font-size: 13px;
+}
+
+.setting-row span {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
 }
 
 /* Utility class to toggle visibility cleanly. */
