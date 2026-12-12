@@ -27,6 +27,17 @@
       </div>
     </header>
 
+    <div id="updateBanner" class="update-banner hidden" role="status" aria-live="polite">
+      <div class="update-copy">
+        <strong id="updateTitle">Update available</strong>
+        <span id="updateMessage">A newer version of CyberWarden is ready to install.</span>
+      </div>
+      <div class="update-actions">
+        <button type="button" id="installUpdateBtn" class="btn primary">Download &amp; Install</button>
+        <button type="button" id="dismissUpdateBtn" class="btn secondary">Later</button>
+      </div>
+    </div>
+
     <section class="scanner-card" id="scannerCard">
       <div class="scan-beam" aria-hidden="true"></div>
 
@@ -182,6 +193,22 @@
           </div>
           <input id="settingAutoOpen" type="checkbox" />
         </label>
+
+        <label class="setting-row">
+          <div>
+            <strong>Auto-check for Updates on Startup</strong>
+            <span>Quietly check GitHub Releases for newer CyberWarden versions when the app opens.</span>
+          </div>
+          <input id="settingAutoUpdate" type="checkbox" />
+        </label>
+
+        <div class="setting-row">
+          <div>
+            <strong>App Updates</strong>
+            <span id="updateCheckStatus">Check if a newer CyberWarden version is available right now.</span>
+          </div>
+          <button type="button" id="checkUpdateBtn" class="btn secondary">Check Now</button>
+        </div>
 
         <div class="setting-row">
           <div>

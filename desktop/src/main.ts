@@ -2,6 +2,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { check, type Update } from "@tauri-apps/plugin-updater";
 
 // Scan output returned by the Rust backend.
 interface ScanOutput {
@@ -39,6 +41,7 @@ interface GlobalSettings {
   minSeverity: "info" | "low" | "medium" | "high" | "critical";
   runMalwareScan: boolean;
   autoOpenExport: boolean;
+  autoCheckUpdates: boolean;
 }
 
 // Default global settings for first launch.
@@ -48,6 +51,7 @@ const DEFAULT_SETTINGS: GlobalSettings = {
   minSeverity: "low",
   runMalwareScan: true,
   autoOpenExport: false,
+  autoCheckUpdates: true,
 };
 
 // Local storage keys for settings and recent paths.
@@ -88,11 +92,22 @@ const settingSeverity = document.getElementById("settingSeverity") as HTMLSelect
 const settingWeb = document.getElementById("settingWeb") as HTMLInputElement;
 const settingMalware = document.getElementById("settingMalware") as HTMLInputElement;
 const settingAutoOpen = document.getElementById("settingAutoOpen") as HTMLInputElement;
+const settingAutoUpdate = document.getElementById("settingAutoUpdate") as HTMLInputElement;
+const checkUpdateBtn = document.getElementById("checkUpdateBtn") as HTMLButtonElement;
+const updateCheckStatus = document.getElementById("updateCheckStatus") as HTMLElement;
 const clearHistoryBtn = document.getElementById("clearHistoryBtn") as HTMLButtonElement;
 
-// Keep the latest scan result in memory for export and VirusTotal lookup.
+// Update banner elements.
+const updateBanner = document.getElementById("updateBanner") as HTMLElement;
+const updateTitle = document.getElementById("updateTitle") as HTMLElement;
+const updateMessage = document.getElementById("updateMessage") as HTMLElement;
+const installUpdateBtn = document.getElementById("installUpdateBtn") as HTMLButtonElement;
+const dismissUpdateBtn = document.getElementById("dismissUpdateBtn") as HTMLButtonElement;
+
+// Keep the latest scan result and pending update handle in memory.
 let currentSettings: GlobalSettings = loadSettings();
 let latestOutput: ScanOutput | null = null;
+let pendingUpdate: Update | null = null;
 
 // Load saved global settings from localStorage with safe fallbacks.
 function loadSettings(): GlobalSettings {
@@ -115,6 +130,10 @@ function loadSettings(): GlobalSettings {
         typeof parsed.autoOpenExport === "boolean"
           ? parsed.autoOpenExport
           : DEFAULT_SETTINGS.autoOpenExport,
+      autoCheckUpdates:
+        typeof parsed.autoCheckUpdates === "boolean"
+          ? parsed.autoCheckUpdates
+          : DEFAULT_SETTINGS.autoCheckUpdates,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -171,6 +190,7 @@ function syncControlsFromSettings(): void {
   settingWeb.checked = currentSettings.web;
   settingMalware.checked = currentSettings.runMalwareScan;
   settingAutoOpen.checked = currentSettings.autoOpenExport;
+  settingAutoUpdate.checked = currentSettings.autoCheckUpdates;
   applyTheme(currentSettings.theme);
 }
 
@@ -412,6 +432,74 @@ async function handleVirusTotal(): Promise<void> {
   }
 }
 
+// Check GitHub Releases for a newer CyberWarden version (quiet on startup, verbose when clicked manually).
+async function checkForUpdates(manual: boolean): Promise<void> {
+  if (manual) {
+    checkUpdateBtn.disabled = true;
+    checkUpdateBtn.textContent = "Checking...";
+    updateCheckStatus.textContent = "Checking GitHub Releases for updates...";
+  }
+  try {
+    const update = await check();
+    if (update) {
+      pendingUpdate = update;
+      updateTitle.textContent = `Update available: v${update.version}`;
+      updateMessage.textContent = update.body?.trim()
+        ? update.body.trim().slice(0, 140)
+        : "A newer version of CyberWarden is ready to install automatically.";
+      updateBanner.classList.remove("hidden");
+      updateCheckStatus.textContent = `Version ${update.version} is ready to install.`;
+    } else if (manual) {
+      updateCheckStatus.textContent = "You are already on the latest version of CyberWarden.";
+    }
+  } catch {
+    if (manual) {
+      updateCheckStatus.textContent =
+        "No published update feed found yet (or you are offline). Once a GitHub Release is published, updates will appear here automatically.";
+    }
+  } finally {
+    if (manual) {
+      checkUpdateBtn.disabled = false;
+      checkUpdateBtn.textContent = "Check Now";
+    }
+  }
+}
+
+// Download, verify, install the pending update, and restart CyberWarden automatically.
+async function installPendingUpdate(): Promise<void> {
+  if (!pendingUpdate) return;
+  installUpdateBtn.disabled = true;
+  dismissUpdateBtn.disabled = true;
+  installUpdateBtn.textContent = "Downloading...";
+
+  let downloaded = 0;
+  let total = 0;
+  try {
+    await pendingUpdate.downloadAndInstall((event) => {
+      if (event.event === "Started") {
+        total = event.data.contentLength ?? 0;
+        updateMessage.textContent = "Starting download...";
+      } else if (event.event === "Progress") {
+        downloaded += event.data.chunkLength;
+        if (total > 0) {
+          const pct = Math.min(100, Math.round((downloaded / total) * 100));
+          installUpdateBtn.textContent = `Downloading ${pct}%`;
+          updateMessage.textContent = `Downloading update (${pct}%)...`;
+        }
+      } else if (event.event === "Finished") {
+        installUpdateBtn.textContent = "Restarting...";
+        updateMessage.textContent = "Update installed. Restarting CyberWarden...";
+      }
+    });
+    await relaunch();
+  } catch (err) {
+    updateMessage.textContent = `Update failed: ${String(err)}`;
+    installUpdateBtn.disabled = false;
+    dismissUpdateBtn.disabled = false;
+    installUpdateBtn.textContent = "Retry Update";
+  }
+}
+
 // Wire up UI events and load initial preferences on startup.
 async function init(): Promise<void> {
   syncControlsFromSettings();
@@ -471,6 +559,12 @@ async function init(): Promise<void> {
   settingAutoOpen.addEventListener("change", () => {
     saveSettings({ ...currentSettings, autoOpenExport: settingAutoOpen.checked });
   });
+  settingAutoUpdate.addEventListener("change", () => {
+    saveSettings({ ...currentSettings, autoCheckUpdates: settingAutoUpdate.checked });
+  });
+  checkUpdateBtn.addEventListener("click", () => checkForUpdates(true));
+  installUpdateBtn.addEventListener("click", installPendingUpdate);
+  dismissUpdateBtn.addEventListener("click", () => updateBanner.classList.add("hidden"));
   clearHistoryBtn.addEventListener("click", () => {
     try {
       localStorage.removeItem(RECENT_KEY);
@@ -489,6 +583,12 @@ async function init(): Promise<void> {
     } scanner`;
     if (!info.engineReady) {
       setStatus("Scanner engine not found. Run `npm run build` in repo root first.", true);
+    }
+    // Quietly check for updates a few seconds after launch if enabled in global settings.
+    if (currentSettings.autoCheckUpdates) {
+      setTimeout(() => {
+        checkForUpdates(false);
+      }, 3000);
     }
   } catch {
     // Plain browser preview without Tauri runtime.

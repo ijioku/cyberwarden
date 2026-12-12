@@ -346,6 +346,37 @@ h1 {
   font-size: 12.5px;
 }
 
+/* Update-available notification bar below the top header. */
+.update-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--card);
+  border: 1px solid var(--accent);
+  border-left: 4px solid var(--accent);
+  border-radius: 11px;
+  padding: 9px 14px;
+}
+
+.update-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
+}
+
+.update-copy span {
+  color: var(--muted);
+}
+
+.update-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 /* Summary ribbon shown once a scan completes. */
 .result-bar {
   display: flex;

@@ -45,5 +45,16 @@
     },
     "shortDescription": "Security scanner for AI coding setups and web apps",
     "publisher": "ijioku"
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDAyMjE1MDM3NkI0NTIzREUKUldUZUkwVnJOMUFoQWlWdGV5dW1jNFJKK0N4RlltUjIrdWJ1YkE5YUFwZHFLdGg4Nmx2YnBsa0YK",
+      "endpoints": [
+        "https://github.com/ijioku/cyberwarden/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }
