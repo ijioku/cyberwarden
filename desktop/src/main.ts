@@ -34,6 +34,38 @@ interface AppInfo {
   defenderAvailable: boolean;
 }
 
+// Threat detected by Windows Defender during a Full System Scan.
+interface SystemThreat {
+  name: string;
+  severity: string;
+  paths: string[];
+  status: string;
+}
+
+// Privacy/spyware item (remote access, camera/mic, startup entry).
+interface PrivacyItem {
+  category: string;
+  name: string;
+  detail: string;
+  risk: string;
+}
+
+// Result returned by run_system_scan.
+interface SystemScanOutput {
+  scanType: string;
+  defenderStatus: string;
+  defenderSummary: string;
+  threats: SystemThreat[];
+  privacyItems: PrivacyItem[];
+  cleanableTempMb: number;
+}
+
+// Result returned by clean_temp_files.
+interface CleanResult {
+  filesRemoved: number;
+  freedMb: number;
+}
+
 // Persistent global settings saved on this PC.
 interface GlobalSettings {
   theme: "system" | "dark" | "light";
@@ -103,6 +135,22 @@ const updateTitle = document.getElementById("updateTitle") as HTMLElement;
 const updateMessage = document.getElementById("updateMessage") as HTMLElement;
 const installUpdateBtn = document.getElementById("installUpdateBtn") as HTMLButtonElement;
 const dismissUpdateBtn = document.getElementById("dismissUpdateBtn") as HTMLButtonElement;
+
+// Mode tabs and Full System Scan elements.
+const tabProjectBtn = document.getElementById("tabProjectBtn") as HTMLButtonElement;
+const tabSystemBtn = document.getElementById("tabSystemBtn") as HTMLButtonElement;
+const projectView = document.getElementById("projectView") as HTMLElement;
+const systemView = document.getElementById("systemView") as HTMLElement;
+const quickSysScanBtn = document.getElementById("quickSysScanBtn") as HTMLButtonElement;
+const fullSysScanBtn = document.getElementById("fullSysScanBtn") as HTMLButtonElement;
+const systemStatusBar = document.getElementById("systemStatusBar") as HTMLElement;
+const systemResults = document.getElementById("systemResults") as HTMLElement;
+const defenderSummary = document.getElementById("defenderSummary") as HTMLElement;
+const remediateAllBtn = document.getElementById("remediateAllBtn") as HTMLButtonElement;
+const threatList = document.getElementById("threatList") as HTMLElement;
+const privacyList = document.getElementById("privacyList") as HTMLElement;
+const tempSummary = document.getElementById("tempSummary") as HTMLElement;
+const cleanTempBtn = document.getElementById("cleanTempBtn") as HTMLButtonElement;
 
 // Keep the latest scan result and pending update handle in memory.
 let currentSettings: GlobalSettings = loadSettings();
@@ -500,6 +548,202 @@ async function installPendingUpdate(): Promise<void> {
   }
 }
 
+// Switch between Project/File Scan view and Full System Scan view.
+function switchMode(mode: "project" | "system"): void {
+  const isSystem = mode === "system";
+  tabProjectBtn.classList.toggle("active", !isSystem);
+  tabProjectBtn.setAttribute("aria-selected", String(!isSystem));
+  tabSystemBtn.classList.toggle("active", isSystem);
+  tabSystemBtn.setAttribute("aria-selected", String(isSystem));
+  projectView.classList.toggle("hidden", isSystem);
+  systemView.classList.toggle("hidden", !isSystem);
+}
+
+// Update the status line inside the Full System Scan tab.
+function setSystemStatus(message: string, isError = false): void {
+  systemStatusBar.textContent = message;
+  systemStatusBar.classList.toggle("error", isError);
+}
+
+// Render real Windows Defender threats, spyware/privacy items, and cleanable temp size.
+function renderSystemResults(res: SystemScanOutput): void {
+  systemResults.classList.remove("hidden");
+
+  defenderSummary.className = "sys-summary";
+  if (res.defenderStatus === "clean" && res.threats.length === 0) {
+    defenderSummary.classList.add("clean");
+  } else if (res.defenderStatus === "threat" || res.threats.length > 0) {
+    defenderSummary.classList.add("threat");
+  }
+  defenderSummary.textContent = res.defenderSummary;
+  remediateAllBtn.classList.toggle("hidden", res.defenderStatus !== "threat" && res.threats.length === 0);
+
+  // Render each detected threat with Quarantine and Delete buttons.
+  threatList.innerHTML = "";
+  if (res.threats.length === 0) {
+    const ok = document.createElement("div");
+    ok.className = "sys-item";
+    ok.textContent = "No active viruses or malware detected by Windows Defender.";
+    threatList.appendChild(ok);
+  } else {
+    for (const threat of res.threats) {
+      const row = document.createElement("div");
+      row.className = "sys-item high";
+
+      const meta = document.createElement("div");
+      meta.className = "sys-item-meta";
+      const title = document.createElement("strong");
+      title.textContent = `${threat.name} (${threat.severity} • ${threat.status})`;
+      meta.appendChild(title);
+      const primaryPath = threat.paths[0] ?? "";
+      if (primaryPath) {
+        const code = document.createElement("code");
+        code.textContent = primaryPath;
+        meta.appendChild(code);
+      }
+      row.appendChild(meta);
+
+      if (primaryPath) {
+        const actions = document.createElement("div");
+        actions.className = "sys-item-actions";
+
+        const qBtn = document.createElement("button");
+        qBtn.type = "button";
+        qBtn.className = "btn secondary";
+        qBtn.textContent = "Quarantine";
+        qBtn.addEventListener("click", async () => {
+          try {
+            const msg = await invoke<string>("quarantine_or_delete_file", {
+              filePath: primaryPath,
+              deletePermanently: false,
+            });
+            setSystemStatus(msg);
+            qBtn.disabled = true;
+            qBtn.textContent = "Quarantined";
+          } catch (err) {
+            setSystemStatus(String(err), true);
+          }
+        });
+
+        const dBtn = document.createElement("button");
+        dBtn.type = "button";
+        dBtn.className = "btn danger";
+        dBtn.textContent = "Delete";
+        dBtn.addEventListener("click", async () => {
+          if (!window.confirm(`Permanently delete this flagged file?\n\n${primaryPath}`)) return;
+          try {
+            const msg = await invoke<string>("quarantine_or_delete_file", {
+              filePath: primaryPath,
+              deletePermanently: true,
+            });
+            setSystemStatus(msg);
+            dBtn.disabled = true;
+            dBtn.textContent = "Deleted";
+          } catch (err) {
+            setSystemStatus(String(err), true);
+          }
+        });
+
+        actions.appendChild(qBtn);
+        actions.appendChild(dBtn);
+        row.appendChild(actions);
+      }
+      threatList.appendChild(row);
+    }
+  }
+
+  // Render Privacy & Spyware Audit items (remote control, active camera/mic, startup entries).
+  privacyList.innerHTML = "";
+  if (res.privacyItems.length === 0) {
+    const ok = document.createElement("div");
+    ok.className = "sys-item";
+    ok.textContent = "No active remote-control apps or active camera/microphone usage detected.";
+    privacyList.appendChild(ok);
+  } else {
+    for (const item of res.privacyItems) {
+      const row = document.createElement("div");
+      row.className = `sys-item ${item.risk === "high" ? "high" : item.risk === "medium" ? "medium" : ""}`.trim();
+      const meta = document.createElement("div");
+      meta.className = "sys-item-meta";
+      const title = document.createElement("strong");
+      title.textContent = `[${item.category}] ${item.name}`;
+      const detail = document.createElement("code");
+      detail.textContent = item.detail;
+      meta.appendChild(title);
+      meta.appendChild(detail);
+      row.appendChild(meta);
+      privacyList.appendChild(row);
+    }
+  }
+
+  tempSummary.textContent = `Found ${res.cleanableTempMb} MB of safe temporary files in your user temp folder.`;
+}
+
+// Run a Quick or Deep Full-PC system security scan.
+async function handleSystemScan(scanType: "quick" | "full"): Promise<void> {
+  quickSysScanBtn.disabled = true;
+  fullSysScanBtn.disabled = true;
+  setSystemStatus(
+    scanType === "full"
+      ? "Running Deep Full-PC Windows Defender scan + Privacy Audit... This may take several minutes."
+      : "Running Quick System Windows Defender scan + Privacy Audit (usually 1–3 minutes)..."
+  );
+
+  try {
+    const result = await invoke<SystemScanOutput>("run_system_scan", { scanType });
+    renderSystemResults(result);
+    setSystemStatus(
+      `System scan finished: ${result.threats.length} active threat${
+        result.threats.length === 1 ? "" : "s"
+      }, ${result.privacyItems.length} privacy/startup item${
+        result.privacyItems.length === 1 ? "" : "s"
+      }, ${result.cleanableTempMb} MB cleanable temp.`
+    );
+  } catch (err) {
+    setSystemStatus(String(err), true);
+  } finally {
+    quickSysScanBtn.disabled = false;
+    fullSysScanBtn.disabled = false;
+  }
+}
+
+// Ask Windows Defender to quarantine and remove all detected threats.
+async function handleRemediateAll(): Promise<void> {
+  if (!window.confirm("Run Windows Defender remediation to quarantine and remove detected threats?")) {
+    return;
+  }
+  remediateAllBtn.disabled = true;
+  remediateAllBtn.textContent = "Removing threats...";
+  setSystemStatus("Running Windows Defender threat quarantine & removal...");
+  try {
+    const msg = await invoke<string>("remediate_system_threats");
+    setSystemStatus(msg);
+  } catch (err) {
+    setSystemStatus(String(err), true);
+  } finally {
+    remediateAllBtn.disabled = false;
+    remediateAllBtn.textContent = "🛡️ Quarantine & Remove All Threats";
+  }
+}
+
+// Clean safe unlocked temporary files in %TEMP%.
+async function handleCleanTemp(): Promise<void> {
+  cleanTempBtn.disabled = true;
+  cleanTempBtn.textContent = "Cleaning...";
+  try {
+    const res = await invoke<CleanResult>("clean_temp_files");
+    tempSummary.textContent = `Cleaned ${res.filesRemoved} temporary file${
+      res.filesRemoved === 1 ? "" : "s"
+    } and freed ${res.freedMb} MB.`;
+    setSystemStatus(`Temp cleaner freed ${res.freedMb} MB (${res.filesRemoved} files).`);
+  } catch (err) {
+    setSystemStatus(String(err), true);
+  } finally {
+    cleanTempBtn.disabled = false;
+    cleanTempBtn.textContent = "Clean Safe Temp Files";
+  }
+}
+
 // Wire up UI events and load initial preferences on startup.
 async function init(): Promise<void> {
   syncControlsFromSettings();
@@ -519,6 +763,13 @@ async function init(): Promise<void> {
   });
 
   // Main scan and export buttons.
+  tabProjectBtn.addEventListener("click", () => switchMode("project"));
+  tabSystemBtn.addEventListener("click", () => switchMode("system"));
+  quickSysScanBtn.addEventListener("click", () => handleSystemScan("quick"));
+  fullSysScanBtn.addEventListener("click", () => handleSystemScan("full"));
+  remediateAllBtn.addEventListener("click", handleRemediateAll);
+  cleanTempBtn.addEventListener("click", handleCleanTemp);
+
   browseFolderBtn.addEventListener("click", handleBrowseFolder);
   browseFileBtn.addEventListener("click", handleBrowseFile);
   scanBtn.addEventListener("click", handleScan);

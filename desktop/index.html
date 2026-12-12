@@ -38,6 +38,16 @@
       </div>
     </div>
 
+    <nav class="mode-tabs" role="tablist" aria-label="Scan Mode">
+      <button type="button" id="tabProjectBtn" class="mode-tab active" role="tab" aria-selected="true">
+        📁 Project &amp; File Scan
+      </button>
+      <button type="button" id="tabSystemBtn" class="mode-tab" role="tab" aria-selected="false">
+        🖥️ Full System Scan &amp; Threat Removal
+      </button>
+    </nav>
+
+    <div id="projectView" class="mode-view">
     <section class="scanner-card" id="scannerCard">
       <div class="scan-beam" aria-hidden="true"></div>
 
@@ -133,6 +143,54 @@
         sandbox="allow-scripts allow-same-origin allow-modals allow-downloads"
       ></iframe>
     </main>
+    </div>
+
+    <div id="systemView" class="mode-view hidden">
+      <section class="scanner-card">
+        <div class="system-hero">
+          <div>
+            <h2 class="system-title">Full Windows System Virus, Malware &amp; Spyware Scan</h2>
+            <p class="subtitle">
+              Runs Microsoft Windows Defender's real antivirus engine across your PC, checks for active remote-control apps, camera/mic access, and startup programs, and lets you quarantine or remove threats.
+            </p>
+          </div>
+          <div class="system-actions">
+            <button type="button" id="quickSysScanBtn" class="btn primary">⚡ Quick System Scan (1–3 min)</button>
+            <button type="button" id="fullSysScanBtn" class="btn secondary">🔬 Deep Full-PC Scan</button>
+          </div>
+        </div>
+        <div id="systemStatusBar" class="status-bar" role="status" aria-live="polite">
+          Click <strong>Quick System Scan</strong> (memory, startup &amp; system folders) or <strong>Deep Full-PC Scan</strong> (every file on your drives).
+        </div>
+      </section>
+
+      <div id="systemResults" class="system-grid hidden">
+        <section class="sys-card">
+          <div class="sys-card-head">
+            <h3>🦠 Viruses &amp; Malware (Windows Defender)</h3>
+            <button type="button" id="remediateAllBtn" class="btn danger hidden">🛡️ Quarantine &amp; Remove All Threats</button>
+          </div>
+          <p id="defenderSummary" class="sys-summary"></p>
+          <div id="threatList" class="sys-list"></div>
+        </section>
+
+        <section class="sys-card">
+          <div class="sys-card-head">
+            <h3>👁️ Privacy &amp; Spyware Check ("Who's Watching Me?")</h3>
+          </div>
+          <p class="sys-summary">Checks active remote-access tools (AnyDesk, TeamViewer, RDP), apps actively using your camera/mic right now, and Windows startup entries.</p>
+          <div id="privacyList" class="sys-list"></div>
+        </section>
+
+        <section class="sys-card">
+          <div class="sys-card-head">
+            <h3>🧹 Safe PC Temp Cleaner</h3>
+            <button type="button" id="cleanTempBtn" class="btn secondary">Clean Safe Temp Files</button>
+          </div>
+          <p id="tempSummary" class="sys-summary">Measures safe temporary files in your user temp folder without touching system files.</p>
+        </section>
+      </div>
+    </div>
   </div>
 
   <div id="settingsOverlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">

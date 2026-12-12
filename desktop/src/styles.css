@@ -581,3 +581,159 @@ h1 {
 .hidden {
   display: none !important;
 }
+
+/* Mode tabs switching between Project/File Scan and Full System Scan. */
+.mode-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mode-tab {
+  background: var(--card);
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 14px;
+  font: 600 13px var(--font);
+  cursor: pointer;
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+
+.mode-tab.active {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+
+.mode-view {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* Full System Scan header and action buttons. */
+.system-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.system-title {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+
+.system-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Destructive / threat-removal action button. */
+.btn.danger {
+  background: var(--crit);
+  color: #ffffff;
+}
+
+/* Scrollable grid of System Scan result cards. */
+.system-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: auto;
+  flex: 1 1 auto;
+  padding-bottom: 8px;
+}
+
+.sys-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sys-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sys-card h3 {
+  margin: 0;
+  font-size: 14.5px;
+}
+
+.sys-summary {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.sys-summary.clean {
+  color: var(--good);
+  font-weight: 600;
+}
+
+.sys-summary.threat {
+  color: var(--crit);
+  font-weight: 700;
+}
+
+.sys-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sys-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+
+.sys-item.high {
+  border-color: var(--crit);
+}
+
+.sys-item.medium {
+  border-color: var(--med);
+}
+
+.sys-item-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.sys-item-meta strong {
+  font-size: 13px;
+}
+
+.sys-item-meta code {
+  font: 11.5px var(--mono);
+  color: var(--muted);
+  word-break: break-all;
+}
+
+.sys-item-actions {
+  display: flex;
+  gap: 6px;
+}
