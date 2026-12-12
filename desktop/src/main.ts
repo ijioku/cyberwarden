@@ -1,11 +1,10 @@
-// Frontend controller for CyberWarden Desktop (Tauri v2).
+// Frontend controller for CyberWarden Desktop (Tauri v2) — 4 clean tabs: Project/File, Virus/Malware, RAM/Cache, Privacy/Spyware.
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 
-// Scan output returned by the Rust backend.
 interface ScanOutput {
   target: string;
   isFile: boolean;
@@ -27,14 +26,12 @@ interface ScanOutput {
   malwareDetails: string;
 }
 
-// App metadata returned by get_app_info.
 interface AppInfo {
   version: string;
   engineReady: boolean;
   defenderAvailable: boolean;
 }
 
-// Threat detected by Windows Defender during a Full System Scan.
 interface SystemThreat {
   name: string;
   severity: string;
@@ -42,7 +39,6 @@ interface SystemThreat {
   status: string;
 }
 
-// Privacy/spyware item (remote access, camera/mic, startup entry).
 interface PrivacyItem {
   category: string;
   name: string;
@@ -51,23 +47,21 @@ interface PrivacyItem {
   pid: number | null;
 }
 
-// Running user application shown in the RAM & GPU Booster.
 interface HeavyProcess {
-  pid: number;
+  pids: number[];
+  processCount: number;
   name: string;
   ramMb: number;
   path: string;
   isHeavyApp: boolean;
 }
 
-// Sample file inside a cache bucket shown before cleaning.
 interface CacheFilePreview {
   name: string;
   path: string;
   sizeMb: number;
 }
 
-// Safe cleanable cache bucket (Temp, Chrome, Edge, Brave, Discord).
 interface CacheCategory {
   id: string;
   label: string;
@@ -77,7 +71,6 @@ interface CacheCategory {
   sampleFiles: CacheFilePreview[];
 }
 
-// Fast 2-second snapshot of privacy/spyware, RAM/GPU usage, and caches.
 interface SystemSnapshot {
   totalRamGb: number;
   usedRamGb: number;
@@ -86,7 +79,6 @@ interface SystemSnapshot {
   caches: CacheCategory[];
 }
 
-// Result returned by run_system_scan.
 interface SystemScanOutput {
   scanType: string;
   defenderStatus: string;
@@ -94,13 +86,11 @@ interface SystemScanOutput {
   threats: SystemThreat[];
 }
 
-// Result returned by clean_temp_files.
 interface CleanResult {
   filesRemoved: number;
   freedMb: number;
 }
 
-// Persistent global settings saved on this PC.
 interface GlobalSettings {
   theme: "system" | "dark" | "light";
   web: boolean;
@@ -110,7 +100,6 @@ interface GlobalSettings {
   autoCheckUpdates: boolean;
 }
 
-// Default global settings for first launch.
 const DEFAULT_SETTINGS: GlobalSettings = {
   theme: "system",
   web: true,
@@ -120,12 +109,42 @@ const DEFAULT_SETTINGS: GlobalSettings = {
   autoCheckUpdates: true,
 };
 
-// Local storage keys for settings and recent paths.
 const SETTINGS_KEY = "cw_desktop_global_settings";
 const RECENT_KEY = "cw_desktop_recent_paths";
 
-// Cache DOM references once on startup.
+// Header & Settings DOM references.
 const appVersionEl = document.getElementById("appVersion") as HTMLElement;
+const settingsBtn = document.getElementById("settingsBtn") as HTMLButtonElement;
+const settingsOverlay = document.getElementById("settingsOverlay") as HTMLElement;
+const closeSettingsBtn = document.getElementById("closeSettingsBtn") as HTMLButtonElement;
+const settingTheme = document.getElementById("settingTheme") as HTMLSelectElement;
+const settingSeverity = document.getElementById("settingSeverity") as HTMLSelectElement;
+const settingWeb = document.getElementById("settingWeb") as HTMLInputElement;
+const settingMalware = document.getElementById("settingMalware") as HTMLInputElement;
+const settingAutoOpen = document.getElementById("settingAutoOpen") as HTMLInputElement;
+const settingAutoUpdate = document.getElementById("settingAutoUpdate") as HTMLInputElement;
+const checkUpdateBtn = document.getElementById("checkUpdateBtn") as HTMLButtonElement;
+const updateCheckStatus = document.getElementById("updateCheckStatus") as HTMLElement;
+const clearHistoryBtn = document.getElementById("clearHistoryBtn") as HTMLButtonElement;
+
+// Update banner DOM references.
+const updateBanner = document.getElementById("updateBanner") as HTMLElement;
+const updateTitle = document.getElementById("updateTitle") as HTMLElement;
+const updateMessage = document.getElementById("updateMessage") as HTMLElement;
+const installUpdateBtn = document.getElementById("installUpdateBtn") as HTMLButtonElement;
+const dismissUpdateBtn = document.getElementById("dismissUpdateBtn") as HTMLButtonElement;
+
+// 4 Top-Level Tabs and Views.
+const tabProjectBtn = document.getElementById("tabProjectBtn") as HTMLButtonElement;
+const tabVirusBtn = document.getElementById("tabVirusBtn") as HTMLButtonElement;
+const tabRamBtn = document.getElementById("tabRamBtn") as HTMLButtonElement;
+const tabPrivacyBtn = document.getElementById("tabPrivacyBtn") as HTMLButtonElement;
+const projectView = document.getElementById("projectView") as HTMLElement;
+const virusView = document.getElementById("virusView") as HTMLElement;
+const ramView = document.getElementById("ramView") as HTMLElement;
+const privacyView = document.getElementById("privacyView") as HTMLElement;
+
+// Tab 1 (Project & File Scan) elements.
 const targetInput = document.getElementById("targetInput") as HTMLInputElement;
 const browseFolderBtn = document.getElementById("browseFolderBtn") as HTMLButtonElement;
 const browseFileBtn = document.getElementById("browseFileBtn") as HTMLButtonElement;
@@ -149,62 +168,45 @@ const exportHtmlBtn = document.getElementById("exportHtmlBtn") as HTMLButtonElem
 const emptyState = document.getElementById("emptyState") as HTMLElement;
 const dashboardFrame = document.getElementById("dashboardFrame") as HTMLIFrameElement;
 
-// Settings modal elements.
-const settingsBtn = document.getElementById("settingsBtn") as HTMLButtonElement;
-const settingsOverlay = document.getElementById("settingsOverlay") as HTMLElement;
-const closeSettingsBtn = document.getElementById("closeSettingsBtn") as HTMLButtonElement;
-const settingTheme = document.getElementById("settingTheme") as HTMLSelectElement;
-const settingSeverity = document.getElementById("settingSeverity") as HTMLSelectElement;
-const settingWeb = document.getElementById("settingWeb") as HTMLInputElement;
-const settingMalware = document.getElementById("settingMalware") as HTMLInputElement;
-const settingAutoOpen = document.getElementById("settingAutoOpen") as HTMLInputElement;
-const settingAutoUpdate = document.getElementById("settingAutoUpdate") as HTMLInputElement;
-const checkUpdateBtn = document.getElementById("checkUpdateBtn") as HTMLButtonElement;
-const updateCheckStatus = document.getElementById("updateCheckStatus") as HTMLElement;
-const clearHistoryBtn = document.getElementById("clearHistoryBtn") as HTMLButtonElement;
-
-// Update banner elements.
-const updateBanner = document.getElementById("updateBanner") as HTMLElement;
-const updateTitle = document.getElementById("updateTitle") as HTMLElement;
-const updateMessage = document.getElementById("updateMessage") as HTMLElement;
-const installUpdateBtn = document.getElementById("installUpdateBtn") as HTMLButtonElement;
-const dismissUpdateBtn = document.getElementById("dismissUpdateBtn") as HTMLButtonElement;
-
-// Mode tabs and Full System Scan elements.
-const tabProjectBtn = document.getElementById("tabProjectBtn") as HTMLButtonElement;
-const tabSystemBtn = document.getElementById("tabSystemBtn") as HTMLButtonElement;
-const projectView = document.getElementById("projectView") as HTMLElement;
-const systemView = document.getElementById("systemView") as HTMLElement;
+// Tab 2 (Virus & Malware Scan) elements.
 const hotspotSysScanBtn = document.getElementById("hotspotSysScanBtn") as HTMLButtonElement;
 const quickSysScanBtn = document.getElementById("quickSysScanBtn") as HTMLButtonElement;
 const fullSysScanBtn = document.getElementById("fullSysScanBtn") as HTMLButtonElement;
-const refreshSnapshotBtn = document.getElementById("refreshSnapshotBtn") as HTMLButtonElement;
+const virusStatusBar = document.getElementById("virusStatusBar") as HTMLElement;
 const exportSysPdfBtn = document.getElementById("exportSysPdfBtn") as HTMLButtonElement;
 const exportSysAiBtn = document.getElementById("exportSysAiBtn") as HTMLButtonElement;
-const systemStatusBar = document.getElementById("systemStatusBar") as HTMLElement;
 const defenderSummary = document.getElementById("defenderSummary") as HTMLElement;
 const remediateAllBtn = document.getElementById("remediateAllBtn") as HTMLButtonElement;
 const threatList = document.getElementById("threatList") as HTMLElement;
-const ramSummary = document.getElementById("ramSummary") as HTMLElement;
-const processList = document.getElementById("processList") as HTMLElement;
+
+// Tab 3 (RAM, GPU & Cache) elements.
+const refreshRamBtn = document.getElementById("refreshRamBtn") as HTMLButtonElement;
 const killSelectedBtn = document.getElementById("killSelectedBtn") as HTMLButtonElement;
 const killHeavyBtn = document.getElementById("killHeavyBtn") as HTMLButtonElement;
+const ramSummary = document.getElementById("ramSummary") as HTMLElement;
+const ramStatusBar = document.getElementById("ramStatusBar") as HTMLElement;
+const procCountHint = document.getElementById("procCountHint") as HTMLElement;
+const processList = document.getElementById("processList") as HTMLElement;
+const cacheSummaryHint = document.getElementById("cacheSummaryHint") as HTMLElement;
 const cacheSummary = document.getElementById("cacheSummary") as HTMLElement;
 const cacheList = document.getElementById("cacheList") as HTMLElement;
 const cleanSelectedCachesBtn = document.getElementById("cleanSelectedCachesBtn") as HTMLButtonElement;
-const privacyList = document.getElementById("privacyList") as HTMLElement;
 
-// Keep the latest system snapshot and Defender scan in memory for PDF/AI report export.
-let latestSnapshot: SystemSnapshot | null = null;
-let latestSystemScan: SystemScanOutput | null = null;
-let scanTimerHandle: number | null = null;
+// Tab 4 (Privacy & Spyware) elements.
+const refreshPrivacyBtn = document.getElementById("refreshPrivacyBtn") as HTMLButtonElement;
+const privacyStatusBar = document.getElementById("privacyStatusBar") as HTMLElement;
+const activeSpywareList = document.getElementById("activeSpywareList") as HTMLElement;
+const startupCountHint = document.getElementById("startupCountHint") as HTMLElement;
+const startupList = document.getElementById("startupList") as HTMLElement;
 
-// Keep the latest scan result and pending update handle in memory.
 let currentSettings: GlobalSettings = loadSettings();
 let latestOutput: ScanOutput | null = null;
+let latestSnapshot: SystemSnapshot | null = null;
+let latestSystemScan: SystemScanOutput | null = null;
 let pendingUpdate: Update | null = null;
+let scanTimerHandle: number | null = null;
 
-// Load saved global settings from localStorage with safe fallbacks.
+// Load saved global settings from localStorage.
 function loadSettings(): GlobalSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
@@ -235,17 +237,17 @@ function loadSettings(): GlobalSettings {
   }
 }
 
-// Save updated global settings to localStorage.
+// Persist global settings.
 function saveSettings(next: GlobalSettings): void {
   currentSettings = next;
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
   } catch {
-    // Ignore storage errors in restricted contexts.
+    // Ignore storage errors.
   }
 }
 
-// Sync the chosen theme into the embedded dashboard iframe so top and bottom always match.
+// Sync theme into the embedded dashboard iframe.
 function syncIframeTheme(theme: "system" | "dark" | "light"): void {
   try {
     const doc = dashboardFrame.contentDocument;
@@ -255,11 +257,11 @@ function syncIframeTheme(theme: "system" | "dark" | "light"): void {
       btn.setAttribute("aria-pressed", String(btn.dataset.theme === theme));
     });
   } catch {
-    // Iframe not loaded yet; onload handler will sync it.
+    // Wait for iframe load.
   }
 }
 
-// Apply theme to the main window, top buttons, Settings dropdown, and embedded dashboard.
+// Apply theme to main window, settings dropdown, and dashboard iframe.
 function applyTheme(choice: "system" | "dark" | "light"): void {
   if (choice === "system") {
     document.documentElement.removeAttribute("data-theme");
@@ -274,7 +276,7 @@ function applyTheme(choice: "system" | "dark" | "light"): void {
   saveSettings({ ...currentSettings, theme: choice });
 }
 
-// Apply all saved settings to the main scan controls and Settings modal inputs.
+// Sync UI controls from saved global settings.
 function syncControlsFromSettings(): void {
   webToggle.checked = currentSettings.web;
   malwareToggle.checked = currentSettings.runMalwareScan;
@@ -289,7 +291,32 @@ function syncControlsFromSettings(): void {
   applyTheme(currentSettings.theme);
 }
 
-// Read saved recent paths from localStorage.
+// Switch cleanly between the 4 top-level tabs.
+function switchTab(tab: "project" | "virus" | "ram" | "privacy"): void {
+  const map: Array<[HTMLButtonElement, HTMLElement, string]> = [
+    [tabProjectBtn, projectView, "project"],
+    [tabVirusBtn, virusView, "virus"],
+    [tabRamBtn, ramView, "ram"],
+    [tabPrivacyBtn, privacyView, "privacy"],
+  ];
+  for (const [btn, view, id] of map) {
+    const active = id === tab;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", String(active));
+    view.classList.toggle("hidden", !active);
+  }
+  if ((tab === "ram" || tab === "privacy") && !latestSnapshot) {
+    loadSystemSnapshot();
+  }
+}
+
+// Status bar helpers for each tab.
+function setStatus(el: HTMLElement, message: string, isError = false): void {
+  el.textContent = message;
+  el.classList.toggle("error", isError);
+}
+
+// Recent paths helpers.
 function loadRecentPaths(): string[] {
   try {
     const raw = localStorage.getItem(RECENT_KEY);
@@ -300,7 +327,6 @@ function loadRecentPaths(): string[] {
   }
 }
 
-// Save a newly scanned path at the front of the recent list (max 5).
 function rememberPath(targetPath: string): void {
   const next = [targetPath, ...loadRecentPaths().filter((p) => p !== targetPath)].slice(0, 5);
   try {
@@ -311,7 +337,6 @@ function rememberPath(targetPath: string): void {
   renderRecentPaths(next);
 }
 
-// Draw clickable recent-path pills underneath the options row.
 function renderRecentPaths(paths: string[]): void {
   recentList.innerHTML = "";
   if (paths.length === 0) {
@@ -332,17 +357,9 @@ function renderRecentPaths(paths: string[]): void {
   }
 }
 
-// Update the status bar text and optional error style.
-function setStatus(message: string, isError = false): void {
-  statusBar.textContent = message;
-  statusBar.classList.toggle("error", isError);
-}
-
-// Render summary counts, Windows Defender malware status, and the embedded offline dashboard.
+// ---------- TAB 1: PROJECT & FILE SCAN ----------
 function renderScanResult(result: ScanOutput): void {
   latestOutput = result;
-
-  // Warn clearly if 0 code/config files matched (for example, an empty folder or .vscode).
   emptyScanNotice.classList.toggle("hidden", result.filesScanned > 0 || result.isFile);
 
   gradeBadge.textContent = result.grade;
@@ -357,7 +374,6 @@ function renderScanResult(result: ScanOutput): void {
     ? `1 file scanned${result.sha256 ? ` • SHA-256: ${result.sha256.slice(0, 12)}...` : ""}`
     : `${result.filesScanned} file${result.filesScanned === 1 ? "" : "s"} scanned`;
 
-  // Build severity count pills safely via DOM APIs.
   severityChips.innerHTML = "";
   const items: Array<{ label: string; cls: string }> = [];
   if (result.critical > 0) items.push({ label: `${result.critical} Critical`, cls: "crit" });
@@ -373,7 +389,6 @@ function renderScanResult(result: ScanOutput): void {
     severityChips.appendChild(span);
   }
 
-  // Show Windows Defender malware scan status clearly.
   malwareLine.className = "malware-line";
   if (result.malwareStatus === "clean") {
     malwareLine.classList.add("clean");
@@ -385,50 +400,44 @@ function renderScanResult(result: ScanOutput): void {
     malwareLine.textContent = `🛡 Malware Scan: ${result.malwareDetails}`;
   }
 
-  // Show VirusTotal hash button whenever a single file was scanned and hashed.
   vtBtn.classList.toggle("hidden", !result.sha256);
-
   resultHeader.classList.remove("hidden");
   emptyState.classList.add("hidden");
   dashboardFrame.classList.remove("hidden");
   dashboardFrame.srcdoc = result.dashboardHtml;
 }
 
-// Open native Windows folder chooser dialog.
 async function handleBrowseFolder(): Promise<void> {
   try {
     const picked = await open({ directory: true, multiple: false, title: "Choose project folder to scan" });
     if (typeof picked === "string" && picked.trim()) {
       targetInput.value = picked;
-      setStatus(`Selected folder: ${picked}`);
+      setStatus(statusBar, `Selected folder: ${picked}`);
     }
   } catch (err) {
-    setStatus(`Could not open folder picker: ${String(err)}`, true);
+    setStatus(statusBar, `Could not open folder picker: ${String(err)}`, true);
   }
 }
 
-// Open native Windows single-file chooser dialog.
 async function handleBrowseFile(): Promise<void> {
   try {
     const picked = await open({ directory: false, multiple: false, title: "Choose a file to scan" });
     if (typeof picked === "string" && picked.trim()) {
       targetInput.value = picked;
-      setStatus(`Selected file: ${picked}`);
+      setStatus(statusBar, `Selected file: ${picked}`);
     }
   } catch (err) {
-    setStatus(`Could not open file picker: ${String(err)}`, true);
+    setStatus(statusBar, `Could not open file picker: ${String(err)}`, true);
   }
 }
 
-// Invoke the Rust backend to scan the selected folder or file.
 async function handleScan(): Promise<void> {
   const target = targetInput.value.trim();
   if (!target) {
-    setStatus("Please choose a folder or file first.", true);
+    setStatus(statusBar, "Please choose a folder or file first.", true);
     return;
   }
 
-  // Save current quick-toggle choices globally so they stick next time.
   saveSettings({
     ...currentSettings,
     web: webToggle.checked,
@@ -440,7 +449,7 @@ async function handleScan(): Promise<void> {
   browseFolderBtn.disabled = true;
   browseFileBtn.disabled = true;
   scanBtn.textContent = "Scanning...";
-  setStatus(`Scanning ${target}...`);
+  setStatus(statusBar, `Scanning ${target}...`);
 
   try {
     const output = await invoke<ScanOutput>("run_scan", {
@@ -454,12 +463,13 @@ async function handleScan(): Promise<void> {
     rememberPath(output.target);
     renderScanResult(output);
     setStatus(
+      statusBar,
       `Done: Grade ${output.grade} (${Math.round(output.score)}/100) — ${output.totalFindings} code finding${
         output.totalFindings === 1 ? "" : "s"
       } • Malware: ${output.malwareStatus}.`
     );
   } catch (err) {
-    setStatus(String(err), true);
+    setStatus(statusBar, String(err), true);
   } finally {
     scanBtn.disabled = false;
     browseFolderBtn.disabled = false;
@@ -468,13 +478,11 @@ async function handleScan(): Promise<void> {
   }
 }
 
-// Helper to build a clean default filename for exports.
 function defaultExportBase(): string {
   const raw = latestOutput?.target ?? "project";
   return raw.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "project";
 }
 
-// Save the offline HTML dashboard to disk (and optionally open it in the browser).
 async function handleExportHtml(): Promise<void> {
   if (!latestOutput?.dashboardHtml) return;
   try {
@@ -488,16 +496,13 @@ async function handleExportHtml(): Promise<void> {
       content: latestOutput.dashboardHtml,
       outputPath: destination,
     });
-    setStatus(`HTML report saved to ${saved}`);
-    if (currentSettings.autoOpenExport) {
-      await openPath(saved);
-    }
+    setStatus(statusBar, `HTML report saved to ${saved}`);
+    if (currentSettings.autoOpenExport) await openPath(saved);
   } catch (err) {
-    setStatus(`HTML export failed: ${String(err)}`, true);
+    setStatus(statusBar, `HTML export failed: ${String(err)}`, true);
   }
 }
 
-// Save the raw scan report as JSON using a native Windows save dialog.
 async function handleExportJson(): Promise<void> {
   if (!latestOutput?.rawJson) return;
   try {
@@ -511,281 +516,22 @@ async function handleExportJson(): Promise<void> {
       content: latestOutput.rawJson,
       outputPath: destination,
     });
-    setStatus(`JSON report saved to ${saved}`);
+    setStatus(statusBar, `JSON report saved to ${saved}`);
   } catch (err) {
-    setStatus(`JSON export failed: ${String(err)}`, true);
+    setStatus(statusBar, `JSON export failed: ${String(err)}`, true);
   }
 }
 
-// Open VirusTotal's public hash lookup page for the scanned file without uploading the file.
 async function handleVirusTotal(): Promise<void> {
   if (!latestOutput?.sha256) return;
   try {
     await openUrl(`https://www.virustotal.com/gui/file/${latestOutput.sha256}`);
   } catch (err) {
-    setStatus(`Could not open VirusTotal: ${String(err)}`, true);
+    setStatus(statusBar, `Could not open VirusTotal: ${String(err)}`, true);
   }
 }
 
-// Check GitHub Releases for a newer CyberWarden version (quiet on startup, verbose when clicked manually).
-async function checkForUpdates(manual: boolean): Promise<void> {
-  if (manual) {
-    checkUpdateBtn.disabled = true;
-    checkUpdateBtn.textContent = "Checking...";
-    updateCheckStatus.textContent = "Checking GitHub Releases for updates...";
-  }
-  try {
-    const update = await check();
-    if (update) {
-      pendingUpdate = update;
-      updateTitle.textContent = `Update available: v${update.version}`;
-      updateMessage.textContent = update.body?.trim()
-        ? update.body.trim().slice(0, 140)
-        : "A newer version of CyberWarden is ready to install automatically.";
-      updateBanner.classList.remove("hidden");
-      updateCheckStatus.textContent = `Version ${update.version} is ready to install.`;
-    } else if (manual) {
-      updateCheckStatus.textContent = "You are already on the latest version of CyberWarden.";
-    }
-  } catch {
-    if (manual) {
-      updateCheckStatus.textContent =
-        "No published update feed found yet (or you are offline). Once a GitHub Release is published, updates will appear here automatically.";
-    }
-  } finally {
-    if (manual) {
-      checkUpdateBtn.disabled = false;
-      checkUpdateBtn.textContent = "Check Now";
-    }
-  }
-}
-
-// Download, verify, install the pending update, and restart CyberWarden automatically.
-async function installPendingUpdate(): Promise<void> {
-  if (!pendingUpdate) return;
-  installUpdateBtn.disabled = true;
-  dismissUpdateBtn.disabled = true;
-  installUpdateBtn.textContent = "Downloading...";
-
-  let downloaded = 0;
-  let total = 0;
-  try {
-    await pendingUpdate.downloadAndInstall((event) => {
-      if (event.event === "Started") {
-        total = event.data.contentLength ?? 0;
-        updateMessage.textContent = "Starting download...";
-      } else if (event.event === "Progress") {
-        downloaded += event.data.chunkLength;
-        if (total > 0) {
-          const pct = Math.min(100, Math.round((downloaded / total) * 100));
-          installUpdateBtn.textContent = `Downloading ${pct}%`;
-          updateMessage.textContent = `Downloading update (${pct}%)...`;
-        }
-      } else if (event.event === "Finished") {
-        installUpdateBtn.textContent = "Restarting...";
-        updateMessage.textContent = "Update installed. Restarting CyberWarden...";
-      }
-    });
-    await relaunch();
-  } catch (err) {
-    updateMessage.textContent = `Update failed: ${String(err)}`;
-    installUpdateBtn.disabled = false;
-    dismissUpdateBtn.disabled = false;
-    installUpdateBtn.textContent = "Retry Update";
-  }
-}
-
-// Switch between Project/File Scan view and Full System Scan view.
-function switchMode(mode: "project" | "system"): void {
-  const isSystem = mode === "system";
-  tabProjectBtn.classList.toggle("active", !isSystem);
-  tabProjectBtn.setAttribute("aria-selected", String(!isSystem));
-  tabSystemBtn.classList.toggle("active", isSystem);
-  tabSystemBtn.setAttribute("aria-selected", String(isSystem));
-  projectView.classList.toggle("hidden", isSystem);
-  systemView.classList.toggle("hidden", !isSystem);
-  if (isSystem && !latestSnapshot) {
-    loadSystemSnapshot();
-  }
-}
-
-// Update the status line inside the Full System Scan tab.
-function setSystemStatus(message: string, isError = false): void {
-  systemStatusBar.textContent = message;
-  systemStatusBar.classList.toggle("error", isError);
-}
-
-// Load the instant (~2s) system snapshot: Privacy/Spyware, RAM/GPU apps, and previewable safe caches.
-async function loadSystemSnapshot(): Promise<void> {
-  refreshSnapshotBtn.disabled = true;
-  setSystemStatus("Refreshing live privacy, RAM/GPU, and safe cache preview...");
-  try {
-    const snap = await invoke<SystemSnapshot>("get_system_snapshot");
-    latestSnapshot = snap;
-    renderSnapshot(snap);
-    const totalCacheMb = Math.round(snap.caches.reduce((acc, c) => acc + c.sizeMb, 0) * 10) / 10;
-    setSystemStatus(
-      `Live snapshot ready: ${snap.usedRamGb}/${snap.totalRamGb} GB RAM used • ${snap.privacyItems.length} privacy/startup items • ${totalCacheMb} MB cleanable caches.`
-    );
-  } catch (err) {
-    setSystemStatus(`Could not load system snapshot: ${String(err)}`, true);
-  } finally {
-    refreshSnapshotBtn.disabled = false;
-  }
-}
-
-// Draw RAM/GPU heavy apps, previewable cache folders, and Privacy/Spyware items.
-function renderSnapshot(snap: SystemSnapshot): void {
-  // 1. RAM & GPU Booster card.
-  ramSummary.textContent = `Current RAM: ${snap.usedRamGb} GB / ${snap.totalRamGb} GB used. Select apps below to free RAM & GPU memory (Windows system processes and CyberWarden are protected).`;
-  processList.innerHTML = "";
-  if (snap.heavyProcesses.length === 0) {
-    const ok = document.createElement("div");
-    ok.className = "sys-item";
-    ok.textContent = "No heavy non-system user apps (>40 MB) detected right now.";
-    processList.appendChild(ok);
-  } else {
-    for (const proc of snap.heavyProcesses) {
-      const row = document.createElement("div");
-      row.className = "sys-item";
-
-      const label = document.createElement("label");
-      label.className = "check-row";
-      const cb = document.createElement("input");
-      cb.type = "checkbox";
-      cb.className = "proc-checkbox";
-      cb.value = String(proc.pid);
-      cb.dataset.name = proc.name;
-      cb.dataset.heavy = String(proc.isHeavyApp);
-      cb.checked = proc.isHeavyApp;
-
-      const meta = document.createElement("div");
-      meta.className = "sys-item-meta";
-      const title = document.createElement("strong");
-      title.textContent = `${proc.name} — ${proc.ramMb} MB RAM (PID ${proc.pid})`;
-      meta.appendChild(title);
-      if (proc.path) {
-        const code = document.createElement("code");
-        code.textContent = proc.path;
-        meta.appendChild(code);
-      }
-      label.appendChild(cb);
-      label.appendChild(meta);
-      row.appendChild(label);
-      processList.appendChild(row);
-    }
-  }
-
-  // 2. Safe PC & Browser Cache Cleaner card with file preview.
-  const totalCacheMb = Math.round(snap.caches.reduce((acc, c) => acc + c.sizeMb, 0) * 10) / 10;
-  cacheSummary.textContent = `Found ${totalCacheMb} MB across ${snap.caches.length} safe cache folders. Expand "Preview files" to inspect exact files before cleaning.`;
-  cacheList.innerHTML = "";
-  for (const cache of snap.caches) {
-    const row = document.createElement("div");
-    row.className = "sys-item";
-
-    const label = document.createElement("label");
-    label.className = "check-row";
-    const cb = document.createElement("input");
-    cb.type = "checkbox";
-    cb.className = "cache-checkbox";
-    cb.value = cache.id;
-    cb.checked = cache.sizeMb > 0;
-
-    const meta = document.createElement("div");
-    meta.className = "sys-item-meta";
-    const title = document.createElement("strong");
-    title.textContent = `${cache.label} — ${cache.sizeMb} MB (${cache.fileCount} files)`;
-    const code = document.createElement("code");
-    code.textContent = cache.path;
-    meta.appendChild(title);
-    meta.appendChild(code);
-    label.appendChild(cb);
-    label.appendChild(meta);
-    row.appendChild(label);
-
-    if (cache.sampleFiles.length > 0) {
-      const details = document.createElement("details");
-      details.className = "cache-preview";
-      const sum = document.createElement("summary");
-      sum.textContent = `Preview largest files (${cache.sampleFiles.length} shown of ${cache.fileCount})`;
-      details.appendChild(sum);
-      const ul = document.createElement("ul");
-      for (const f of cache.sampleFiles) {
-        const li = document.createElement("li");
-        li.textContent = `${f.sizeMb} MB — ${f.name} (${f.path})`;
-        ul.appendChild(li);
-      }
-      details.appendChild(ul);
-      row.appendChild(details);
-    }
-
-    cacheList.appendChild(row);
-  }
-
-  // 3. Privacy & Spyware Check card with Stop Process & Disable Startup buttons.
-  privacyList.innerHTML = "";
-  if (snap.privacyItems.length === 0) {
-    const ok = document.createElement("div");
-    ok.className = "sys-item";
-    ok.textContent = "No active remote-control apps or active camera/microphone usage detected.";
-    privacyList.appendChild(ok);
-  } else {
-    for (const item of snap.privacyItems) {
-      const row = document.createElement("div");
-      row.className = `sys-item ${item.risk === "high" ? "high" : item.risk === "medium" ? "medium" : ""}`.trim();
-      const meta = document.createElement("div");
-      meta.className = "sys-item-meta";
-      const title = document.createElement("strong");
-      title.textContent = `[${item.category}] ${item.name}`;
-      const detail = document.createElement("code");
-      detail.textContent = item.detail;
-      meta.appendChild(title);
-      meta.appendChild(detail);
-      row.appendChild(meta);
-
-      const actions = document.createElement("div");
-      actions.className = "sys-item-actions";
-      if (item.pid) {
-        const stopBtn = document.createElement("button");
-        stopBtn.type = "button";
-        stopBtn.className = "btn danger";
-        stopBtn.textContent = "Stop Process";
-        stopBtn.addEventListener("click", async () => {
-          if (!window.confirm(`Stop ${item.name} (PID ${item.pid}) right now?`)) return;
-          try {
-            const msg = await invoke<string>("kill_processes", { pids: [item.pid] });
-            setSystemStatus(msg);
-            await loadSystemSnapshot();
-          } catch (err) {
-            setSystemStatus(String(err), true);
-          }
-        });
-        actions.appendChild(stopBtn);
-      } else if (item.category === "Startup Program") {
-        const disBtn = document.createElement("button");
-        disBtn.type = "button";
-        disBtn.className = "btn secondary";
-        disBtn.textContent = "Disable Startup";
-        disBtn.addEventListener("click", async () => {
-          if (!window.confirm(`Stop "${item.name}" from launching automatically when Windows starts?`)) return;
-          try {
-            const msg = await invoke<string>("disable_startup_item", { name: item.name });
-            setSystemStatus(msg);
-            await loadSystemSnapshot();
-          } catch (err) {
-            setSystemStatus(String(err), true);
-          }
-        });
-        actions.appendChild(disBtn);
-      }
-      if (actions.children.length > 0) row.appendChild(actions);
-      privacyList.appendChild(row);
-    }
-  }
-}
-
-// Render real Windows Defender virus/malware scan results.
+// ---------- TAB 2: VIRUS & MALWARE SCAN ----------
 function renderDefenderResults(res: SystemScanOutput): void {
   latestSystemScan = res;
   defenderSummary.className = "sys-summary";
@@ -830,16 +576,19 @@ function renderDefenderResults(res: SystemScanOutput): void {
         qBtn.className = "btn secondary";
         qBtn.textContent = "Quarantine";
         qBtn.addEventListener("click", async () => {
+          qBtn.disabled = true;
+          qBtn.textContent = "Quarantining...";
           try {
             const msg = await invoke<string>("quarantine_or_delete_file", {
               filePath: primaryPath,
               deletePermanently: false,
             });
-            setSystemStatus(msg);
-            qBtn.disabled = true;
+            setStatus(virusStatusBar, msg);
             qBtn.textContent = "Quarantined";
           } catch (err) {
-            setSystemStatus(String(err), true);
+            setStatus(virusStatusBar, String(err), true);
+            qBtn.disabled = false;
+            qBtn.textContent = "Quarantine";
           }
         });
 
@@ -849,16 +598,19 @@ function renderDefenderResults(res: SystemScanOutput): void {
         dBtn.textContent = "Delete";
         dBtn.addEventListener("click", async () => {
           if (!window.confirm(`Permanently delete this flagged file?\n\n${primaryPath}`)) return;
+          dBtn.disabled = true;
+          dBtn.textContent = "Deleting...";
           try {
             const msg = await invoke<string>("quarantine_or_delete_file", {
               filePath: primaryPath,
               deletePermanently: true,
             });
-            setSystemStatus(msg);
-            dBtn.disabled = true;
-            dBtn.textContent = "Deleted";
+            setStatus(virusStatusBar, msg);
+            row.remove();
           } catch (err) {
-            setSystemStatus(String(err), true);
+            setStatus(virusStatusBar, String(err), true);
+            dBtn.disabled = false;
+            dBtn.textContent = "Delete";
           }
         });
 
@@ -871,14 +623,10 @@ function renderDefenderResults(res: SystemScanOutput): void {
   }
 }
 
-// Run Fast Hotspot (~30-60s), Quick (~2-5 min), or Deep Full-PC Windows Defender scan with a live elapsed timer.
 async function handleSystemScan(scanType: "hotspot" | "quick" | "full"): Promise<void> {
   hotspotSysScanBtn.disabled = true;
   quickSysScanBtn.disabled = true;
   fullSysScanBtn.disabled = true;
-
-  // Refresh the fast 2-second snapshot immediately so the user sees live privacy/RAM/cache results right away.
-  loadSystemSnapshot();
 
   const label =
     scanType === "hotspot"
@@ -892,7 +640,7 @@ async function handleSystemScan(scanType: "hotspot" | "quick" | "full"): Promise
     const secs = Math.floor((Date.now() - startedAt) / 1000);
     const m = Math.floor(secs / 60);
     const s = String(secs % 60).padStart(2, "0");
-    setSystemStatus(`Running ${label}... Elapsed ${m}:${s} (real Microsoft Defender scan in progress)`);
+    setStatus(virusStatusBar, `Running ${label}... Elapsed ${m}:${s} (real Microsoft Defender scan)`);
   };
   updateElapsed();
   if (scanTimerHandle !== null) clearInterval(scanTimerHandle);
@@ -902,13 +650,14 @@ async function handleSystemScan(scanType: "hotspot" | "quick" | "full"): Promise
     const result = await invoke<SystemScanOutput>("run_system_scan", { scanType });
     renderDefenderResults(result);
     const secs = Math.floor((Date.now() - startedAt) / 1000);
-    setSystemStatus(
+    setStatus(
+      virusStatusBar,
       `${label} finished in ${secs}s — ${result.threats.length} active threat${
         result.threats.length === 1 ? "" : "s"
       }.`
     );
   } catch (err) {
-    setSystemStatus(String(err), true);
+    setStatus(virusStatusBar, String(err), true);
   } finally {
     if (scanTimerHandle !== null) {
       clearInterval(scanTimerHandle);
@@ -920,56 +669,293 @@ async function handleSystemScan(scanType: "hotspot" | "quick" | "full"): Promise
   }
 }
 
-// Ask Windows Defender to quarantine and remove all detected threats.
 async function handleRemediateAll(): Promise<void> {
   if (!window.confirm("Run Windows Defender remediation to quarantine and remove detected threats?")) {
     return;
   }
   remediateAllBtn.disabled = true;
   remediateAllBtn.textContent = "Removing threats...";
-  setSystemStatus("Running Windows Defender threat quarantine & removal...");
+  setStatus(virusStatusBar, "Running Windows Defender threat quarantine & removal...");
   try {
     const msg = await invoke<string>("remediate_system_threats");
-    setSystemStatus(msg);
+    setStatus(virusStatusBar, msg);
   } catch (err) {
-    setSystemStatus(String(err), true);
+    setStatus(virusStatusBar, String(err), true);
   } finally {
     remediateAllBtn.disabled = false;
     remediateAllBtn.textContent = "🛡️ Quarantine & Remove All Threats";
   }
 }
 
-// Close either the checked processes or all heavy non-essential apps to free RAM and GPU memory.
+// ---------- TAB 3 & TAB 4: SNAPSHOT (RAM/GPU, CACHES, PRIVACY/SPYWARE) ----------
+async function loadSystemSnapshot(): Promise<void> {
+  refreshRamBtn.disabled = true;
+  refreshPrivacyBtn.disabled = true;
+  setStatus(ramStatusBar, "Refreshing RAM, GPU apps, and safe cache preview...");
+  setStatus(privacyStatusBar, "Scanning active remote access, camera/mic, and startup entries...");
+  try {
+    const snap = await invoke<SystemSnapshot>("get_system_snapshot");
+    latestSnapshot = snap;
+    renderSnapshot(snap);
+    setStatus(ramStatusBar, `Updated: ${snap.usedRamGb} / ${snap.totalRamGb} GB RAM used.`);
+    setStatus(privacyStatusBar, `Privacy & startup scan complete (${snap.privacyItems.length} items found).`);
+  } catch (err) {
+    setStatus(ramStatusBar, String(err), true);
+    setStatus(privacyStatusBar, String(err), true);
+  } finally {
+    refreshRamBtn.disabled = false;
+    refreshPrivacyBtn.disabled = false;
+  }
+}
+
+function renderSnapshot(snap: SystemSnapshot): void {
+  // Tab 3A: Grouped heavy apps.
+  ramSummary.textContent = `Current RAM: ${snap.usedRamGb} GB / ${snap.totalRamGb} GB used. Apps are grouped cleanly so you can close heavy ones in one click.`;
+  procCountHint.textContent = `${snap.heavyProcesses.length} apps (>50 MB) — Click to toggle`;
+  processList.innerHTML = "";
+  if (snap.heavyProcesses.length === 0) {
+    const ok = document.createElement("div");
+    ok.className = "sys-item";
+    ok.textContent = "No heavy non-system user apps (>50 MB) running right now.";
+    processList.appendChild(ok);
+  } else {
+    for (const proc of snap.heavyProcesses) {
+      const row = document.createElement("div");
+      row.className = "sys-item";
+
+      const label = document.createElement("label");
+      label.className = "check-row";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.className = "proc-checkbox";
+      cb.value = JSON.stringify(proc.pids);
+      cb.dataset.name = proc.name;
+      cb.dataset.heavy = String(proc.isHeavyApp);
+      cb.checked = proc.isHeavyApp;
+
+      const meta = document.createElement("div");
+      meta.className = "sys-item-meta";
+      const title = document.createElement("strong");
+      const countText = proc.processCount > 1 ? ` (${proc.processCount} processes)` : "";
+      title.textContent = `${proc.name}${countText} — ${proc.ramMb} MB RAM`;
+      meta.appendChild(title);
+      if (proc.path) {
+        const code = document.createElement("code");
+        code.textContent = proc.path;
+        meta.appendChild(code);
+      }
+      label.appendChild(cb);
+      label.appendChild(meta);
+      row.appendChild(label);
+      processList.appendChild(row);
+    }
+  }
+
+  // Tab 3B: Safe PC & Browser Cache Cleaner dropdown.
+  const totalCacheMb = Math.round(snap.caches.reduce((acc, c) => acc + c.sizeMb, 0) * 10) / 10;
+  cacheSummaryHint.textContent = `${totalCacheMb} MB across ${snap.caches.length} folders — Click to expand`;
+  cacheSummary.textContent = `Total ${totalCacheMb} MB cleanable. Keeps all logins, passwords, and bookmarks untouched.`;
+  cacheList.innerHTML = "";
+  for (const cache of snap.caches) {
+    const row = document.createElement("div");
+    row.className = "sys-item";
+
+    const label = document.createElement("label");
+    label.className = "check-row";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.className = "cache-checkbox";
+    cb.value = cache.id;
+    cb.checked = cache.sizeMb > 0;
+
+    const meta = document.createElement("div");
+    meta.className = "sys-item-meta";
+    const title = document.createElement("strong");
+    title.textContent = `${cache.label} — ${cache.sizeMb} MB (${cache.fileCount} files)`;
+    const code = document.createElement("code");
+    code.textContent = cache.path;
+    meta.appendChild(title);
+    meta.appendChild(code);
+    label.appendChild(cb);
+    label.appendChild(meta);
+    row.appendChild(label);
+
+    if (cache.sampleFiles.length > 0) {
+      const details = document.createElement("details");
+      details.className = "cache-preview";
+      const sum = document.createElement("summary");
+      sum.textContent = `Preview largest files (${cache.sampleFiles.length} shown of ${cache.fileCount})`;
+      details.appendChild(sum);
+      const ul = document.createElement("ul");
+      for (const f of cache.sampleFiles) {
+        const li = document.createElement("li");
+        li.textContent = `${f.sizeMb} MB — ${f.name} (${f.path})`;
+        ul.appendChild(li);
+      }
+      details.appendChild(ul);
+      row.appendChild(details);
+    }
+
+    cacheList.appendChild(row);
+  }
+
+  // Tab 4: Separate Active Remote/Camera/Mic from collapsible Startup Programs.
+  const activeAlerts = snap.privacyItems.filter((p) => p.category !== "Startup Program");
+  const startups = snap.privacyItems.filter((p) => p.category === "Startup Program");
+
+  activeSpywareList.innerHTML = "";
+  if (activeAlerts.length === 0) {
+    const ok = document.createElement("div");
+    ok.className = "sys-item";
+    ok.textContent = "No active remote-control apps or active camera/microphone usage detected right now.";
+    activeSpywareList.appendChild(ok);
+  } else {
+    for (const item of activeAlerts) {
+      const row = document.createElement("div");
+      row.className = `sys-item ${item.risk === "high" ? "high" : "medium"}`;
+      const meta = document.createElement("div");
+      meta.className = "sys-item-meta";
+      const title = document.createElement("strong");
+      title.textContent = `[${item.category}] ${item.name}`;
+      const detail = document.createElement("code");
+      detail.textContent = item.detail;
+      meta.appendChild(title);
+      meta.appendChild(detail);
+      row.appendChild(meta);
+
+      if (item.pid) {
+        const actions = document.createElement("div");
+        actions.className = "sys-item-actions";
+        const stopBtn = document.createElement("button");
+        stopBtn.type = "button";
+        stopBtn.className = "btn danger";
+        stopBtn.textContent = "Stop Process";
+        stopBtn.addEventListener("click", async () => {
+          stopBtn.disabled = true;
+          stopBtn.textContent = "Stopping...";
+          try {
+            const msg = await invoke<string>("kill_processes", { pids: [item.pid], elevate: false });
+            setStatus(privacyStatusBar, msg);
+            row.remove();
+          } catch (err) {
+            const errStr = String(err);
+            if (errStr.includes("ACCESS_DENIED")) {
+              setStatus(privacyStatusBar, `${item.name} runs as a Windows Admin service — click "Stop as Admin" to close it.`, true);
+              stopBtn.disabled = false;
+              stopBtn.textContent = "Stop as Admin";
+              stopBtn.onclick = async () => {
+                stopBtn.disabled = true;
+                stopBtn.textContent = "Asking Windows...";
+                try {
+                  const adminMsg = await invoke<string>("kill_processes", { pids: [item.pid], elevate: true });
+                  setStatus(privacyStatusBar, adminMsg);
+                  loadSystemSnapshot();
+                } catch (e2) {
+                  setStatus(privacyStatusBar, String(e2), true);
+                  stopBtn.disabled = false;
+                  stopBtn.textContent = "Stop as Admin";
+                }
+              };
+            } else {
+              setStatus(privacyStatusBar, errStr, true);
+              stopBtn.disabled = false;
+              stopBtn.textContent = "Stop Process";
+            }
+          }
+        });
+        actions.appendChild(stopBtn);
+        row.appendChild(actions);
+      }
+      activeSpywareList.appendChild(row);
+    }
+  }
+
+  startupCountHint.textContent = `${startups.length} startup items — Click to expand`;
+  startupList.innerHTML = "";
+  if (startups.length === 0) {
+    const ok = document.createElement("div");
+    ok.className = "sys-item";
+    ok.textContent = "No user-level startup entries found.";
+    startupList.appendChild(ok);
+  } else {
+    for (const item of startups) {
+      const row = document.createElement("div");
+      row.className = "sys-item";
+      const meta = document.createElement("div");
+      meta.className = "sys-item-meta";
+      const title = document.createElement("strong");
+      title.textContent = item.name;
+      const detail = document.createElement("code");
+      detail.textContent = item.detail;
+      meta.appendChild(title);
+      meta.appendChild(detail);
+      row.appendChild(meta);
+
+      const disBtn = document.createElement("button");
+      disBtn.type = "button";
+      disBtn.className = "btn secondary";
+      disBtn.textContent = "Disable Startup";
+      disBtn.addEventListener("click", async () => {
+        if (!window.confirm(`Stop "${item.name}" from launching when Windows starts?`)) return;
+        disBtn.disabled = true;
+        disBtn.textContent = "Disabling...";
+        try {
+          const msg = await invoke<string>("disable_startup_item", { name: item.name });
+          setStatus(privacyStatusBar, `${msg}. (Note: if ${item.name} is still open in your tray, close it too so it doesn't re-add itself.)`);
+          row.remove();
+        } catch (err) {
+          setStatus(privacyStatusBar, String(err), true);
+          disBtn.disabled = false;
+          disBtn.textContent = "Disable Startup";
+        }
+      });
+      row.appendChild(disBtn);
+      startupList.appendChild(row);
+    }
+  }
+}
+
 async function handleKillApps(heavyOnly: boolean): Promise<void> {
   const boxes = Array.from(document.querySelectorAll<HTMLInputElement>(".proc-checkbox"));
-  const chosen = heavyOnly
-    ? boxes.filter((b) => b.dataset.heavy === "true")
-    : boxes.filter((b) => b.checked);
+  const chosen = heavyOnly ? boxes.filter((b) => b.dataset.heavy === "true") : boxes.filter((b) => b.checked);
   if (chosen.length === 0) {
-    setSystemStatus("No apps selected to close.");
+    setStatus(ramStatusBar, "No apps selected to close.");
     return;
   }
   const names = Array.from(new Set(chosen.map((b) => b.dataset.name || "App"))).join(", ");
   if (!window.confirm(`Close these apps to free RAM & GPU memory?\n\n${names}\n\nMake sure your work is saved first.`)) {
     return;
   }
-  const pids = chosen.map((b) => Number(b.value)).filter((n) => Number.isFinite(n) && n > 0);
+  const allPids: number[] = [];
+  for (const b of chosen) {
+    try {
+      const parsed = JSON.parse(b.value) as number[];
+      for (const p of parsed) if (Number.isFinite(p) && p > 0) allPids.push(p);
+    } catch {
+      // Ignore malformed entry.
+    }
+  }
+  killSelectedBtn.disabled = true;
+  killHeavyBtn.disabled = true;
+  setStatus(ramStatusBar, `Closing ${names}...`);
   try {
-    const msg = await invoke<string>("kill_processes", { pids });
-    setSystemStatus(msg);
+    const msg = await invoke<string>("kill_processes", { pids: allPids, elevate: false });
+    setStatus(ramStatusBar, msg);
     await loadSystemSnapshot();
   } catch (err) {
-    setSystemStatus(String(err), true);
+    setStatus(ramStatusBar, String(err), true);
+  } finally {
+    killSelectedBtn.disabled = false;
+    killHeavyBtn.disabled = false;
   }
 }
 
-// Clean only the user-checked safe cache buckets (Temp, Chrome, Edge, Brave, Discord).
 async function handleCleanSelectedCaches(): Promise<void> {
   const checked = Array.from(document.querySelectorAll<HTMLInputElement>(".cache-checkbox"))
     .filter((b) => b.checked)
     .map((b) => b.value);
   if (checked.length === 0) {
-    setSystemStatus("Select at least one cache folder to clean.");
+    setStatus(ramStatusBar, "Select at least one cache folder to clean.");
     return;
   }
   if (!window.confirm(`Clean selected caches (${checked.join(", ")})?\n\nYour passwords, logins, and bookmarks are NOT touched.`)) {
@@ -979,17 +965,17 @@ async function handleCleanSelectedCaches(): Promise<void> {
   cleanSelectedCachesBtn.textContent = "Cleaning...";
   try {
     const res = await invoke<CleanResult>("clean_selected_caches", { ids: checked });
-    setSystemStatus(`Cleaned ${res.filesRemoved} cache files and freed ${res.freedMb} MB.`);
+    setStatus(ramStatusBar, `Cleaned ${res.filesRemoved} cache files and freed ${res.freedMb} MB.`);
     await loadSystemSnapshot();
   } catch (err) {
-    setSystemStatus(String(err), true);
+    setStatus(ramStatusBar, String(err), true);
   } finally {
     cleanSelectedCachesBtn.disabled = false;
     cleanSelectedCachesBtn.textContent = "Clean Selected Caches";
   }
 }
 
-// Build a clean Markdown report specifically formatted to paste/send to an AI (Claude, ChatGPT, Oriana).
+// ---------- PDF & AI REPORT EXPORT ----------
 function buildSystemAiMarkdown(): string {
   const now = new Date().toISOString();
   const lines: string[] = [
@@ -1016,7 +1002,7 @@ function buildSystemAiMarkdown(): string {
       ...latestSnapshot.privacyItems.map((p) => `- **[${p.category}] ${p.name}** (${p.risk}): ${p.detail}`),
       "",
       `## 3. RAM & GPU Heavy Apps (${latestSnapshot.usedRamGb} GB / ${latestSnapshot.totalRamGb} GB used)`,
-      ...latestSnapshot.heavyProcesses.map((p) => `- **${p.name}** — ${p.ramMb} MB RAM (PID ${p.pid}) ${p.path}`),
+      ...latestSnapshot.heavyProcesses.map((p) => `- **${p.name}** (${p.processCount} procs) — ${p.ramMb} MB RAM ${p.path}`),
       "",
       "## 4. Cleanable Safe Caches",
       ...latestSnapshot.caches.map((c) => `- **${c.label}**: ${c.sizeMb} MB (${c.fileCount} files) at \`${c.path}\``)
@@ -1025,11 +1011,8 @@ function buildSystemAiMarkdown(): string {
   return lines.join("\n");
 }
 
-// Export the AI-ready Markdown report via native Windows save dialog.
 async function handleExportSystemAi(): Promise<void> {
-  if (!latestSnapshot && !latestSystemScan) {
-    await loadSystemSnapshot();
-  }
+  if (!latestSnapshot) await loadSystemSnapshot();
   try {
     const destination = await save({
       title: "Export AI-Ready System Security Report",
@@ -1041,17 +1024,14 @@ async function handleExportSystemAi(): Promise<void> {
       content: buildSystemAiMarkdown(),
       outputPath: destination,
     });
-    setSystemStatus(`AI-ready report saved to ${saved}`);
+    setStatus(virusStatusBar, `AI-ready report saved to ${saved}`);
   } catch (err) {
-    setSystemStatus(`Export failed: ${String(err)}`, true);
+    setStatus(virusStatusBar, `Export failed: ${String(err)}`, true);
   }
 }
 
-// Save a clean print-ready HTML report and open it so the user can Save as PDF immediately.
 async function handleExportSystemPdf(): Promise<void> {
-  if (!latestSnapshot && !latestSystemScan) {
-    await loadSystemSnapshot();
-  }
+  if (!latestSnapshot) await loadSystemSnapshot();
   const md = buildSystemAiMarkdown()
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -1070,44 +1050,95 @@ async function handleExportSystemPdf(): Promise<void> {
       outputPath: destination,
     });
     await openPath(saved);
-    setSystemStatus(`Opened printable PDF report from ${saved} (choose "Save as PDF" in the print dialog).`);
+    setStatus(virusStatusBar, `Opened printable PDF report from ${saved} (choose "Save as PDF").`);
   } catch (err) {
-    setSystemStatus(`PDF export failed: ${String(err)}`, true);
+    setStatus(virusStatusBar, `PDF export failed: ${String(err)}`, true);
   }
 }
 
-// Wire up UI events and load initial preferences on startup.
+// ---------- AUTO-UPDATER ----------
+async function checkForUpdates(manual: boolean): Promise<void> {
+  if (manual) {
+    checkUpdateBtn.disabled = true;
+    checkUpdateBtn.textContent = "Checking...";
+    updateCheckStatus.textContent = "Checking GitHub Releases for updates...";
+  }
+  try {
+    const update = await check();
+    if (update) {
+      pendingUpdate = update;
+      updateTitle.textContent = `Update available: v${update.version}`;
+      updateMessage.textContent = update.body?.trim()
+        ? update.body.trim().slice(0, 140)
+        : "A newer version of CyberWarden is ready to install automatically.";
+      updateBanner.classList.remove("hidden");
+      updateCheckStatus.textContent = `Version ${update.version} is ready to install.`;
+    } else if (manual) {
+      updateCheckStatus.textContent = "You are already on the latest version of CyberWarden.";
+    }
+  } catch {
+    if (manual) {
+      updateCheckStatus.textContent =
+        "No published update feed found yet (or offline). Once a GitHub Release is published, updates will appear automatically.";
+    }
+  } finally {
+    if (manual) {
+      checkUpdateBtn.disabled = false;
+      checkUpdateBtn.textContent = "Check Now";
+    }
+  }
+}
+
+async function installPendingUpdate(): Promise<void> {
+  if (!pendingUpdate) return;
+  installUpdateBtn.disabled = true;
+  dismissUpdateBtn.disabled = true;
+  installUpdateBtn.textContent = "Downloading...";
+  let downloaded = 0;
+  let total = 0;
+  try {
+    await pendingUpdate.downloadAndInstall((event) => {
+      if (event.event === "Started") {
+        total = event.data.contentLength ?? 0;
+        updateMessage.textContent = "Starting download...";
+      } else if (event.event === "Progress") {
+        downloaded += event.data.chunkLength;
+        if (total > 0) {
+          const pct = Math.min(100, Math.round((downloaded / total) * 100));
+          installUpdateBtn.textContent = `Downloading ${pct}%`;
+          updateMessage.textContent = `Downloading update (${pct}%)...`;
+        }
+      } else if (event.event === "Finished") {
+        installUpdateBtn.textContent = "Restarting...";
+        updateMessage.textContent = "Update installed. Restarting CyberWarden...";
+      }
+    });
+    await relaunch();
+  } catch (err) {
+    updateMessage.textContent = `Update failed: ${String(err)}`;
+    installUpdateBtn.disabled = false;
+    dismissUpdateBtn.disabled = false;
+    installUpdateBtn.textContent = "Retry Update";
+  }
+}
+
+// ---------- STARTUP ----------
 async function init(): Promise<void> {
   syncControlsFromSettings();
   renderRecentPaths(loadRecentPaths());
 
-  // Re-sync the dashboard theme right after every report renders inside the iframe.
-  dashboardFrame.addEventListener("load", () => {
-    syncIframeTheme(currentSettings.theme);
-  });
-
-  // Top theme pill buttons.
+  dashboardFrame.addEventListener("load", () => syncIframeTheme(currentSettings.theme));
   document.querySelectorAll<HTMLButtonElement>("[data-theme-choice]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const choice = btn.dataset.themeChoice as GlobalSettings["theme"];
-      applyTheme(choice || "system");
-    });
+    btn.addEventListener("click", () => applyTheme((btn.dataset.themeChoice as GlobalSettings["theme"]) || "system"));
   });
 
-  // Main scan and export buttons.
-  tabProjectBtn.addEventListener("click", () => switchMode("project"));
-  tabSystemBtn.addEventListener("click", () => switchMode("system"));
-  hotspotSysScanBtn.addEventListener("click", () => handleSystemScan("hotspot"));
-  quickSysScanBtn.addEventListener("click", () => handleSystemScan("quick"));
-  fullSysScanBtn.addEventListener("click", () => handleSystemScan("full"));
-  refreshSnapshotBtn.addEventListener("click", loadSystemSnapshot);
-  exportSysPdfBtn.addEventListener("click", handleExportSystemPdf);
-  exportSysAiBtn.addEventListener("click", handleExportSystemAi);
-  remediateAllBtn.addEventListener("click", handleRemediateAll);
-  killSelectedBtn.addEventListener("click", () => handleKillApps(false));
-  killHeavyBtn.addEventListener("click", () => handleKillApps(true));
-  cleanSelectedCachesBtn.addEventListener("click", handleCleanSelectedCaches);
+  // 4 Top Tabs.
+  tabProjectBtn.addEventListener("click", () => switchTab("project"));
+  tabVirusBtn.addEventListener("click", () => switchTab("virus"));
+  tabRamBtn.addEventListener("click", () => switchTab("ram"));
+  tabPrivacyBtn.addEventListener("click", () => switchTab("privacy"));
 
+  // Tab 1 buttons.
   browseFolderBtn.addEventListener("click", handleBrowseFolder);
   browseFileBtn.addEventListener("click", handleBrowseFile);
   scanBtn.addEventListener("click", handleScan);
@@ -1118,7 +1149,22 @@ async function init(): Promise<void> {
     if (e.key === "Enter") handleScan();
   });
 
-  // Settings modal open/close handlers.
+  // Tab 2 buttons.
+  hotspotSysScanBtn.addEventListener("click", () => handleSystemScan("hotspot"));
+  quickSysScanBtn.addEventListener("click", () => handleSystemScan("quick"));
+  fullSysScanBtn.addEventListener("click", () => handleSystemScan("full"));
+  remediateAllBtn.addEventListener("click", handleRemediateAll);
+  exportSysPdfBtn.addEventListener("click", handleExportSystemPdf);
+  exportSysAiBtn.addEventListener("click", handleExportSystemAi);
+
+  // Tab 3 & Tab 4 buttons.
+  refreshRamBtn.addEventListener("click", loadSystemSnapshot);
+  refreshPrivacyBtn.addEventListener("click", loadSystemSnapshot);
+  killSelectedBtn.addEventListener("click", () => handleKillApps(false));
+  killHeavyBtn.addEventListener("click", () => handleKillApps(true));
+  cleanSelectedCachesBtn.addEventListener("click", handleCleanSelectedCaches);
+
+  // Settings modal.
   settingsBtn.addEventListener("click", () => {
     syncControlsFromSettings();
     settingsOverlay.classList.remove("hidden");
@@ -1127,11 +1173,7 @@ async function init(): Promise<void> {
   settingsOverlay.addEventListener("click", (e) => {
     if (e.target === settingsOverlay) settingsOverlay.classList.add("hidden");
   });
-
-  // Save each global setting immediately when changed in the Settings modal.
-  settingTheme.addEventListener("change", () => {
-    applyTheme(settingTheme.value as GlobalSettings["theme"]);
-  });
+  settingTheme.addEventListener("change", () => applyTheme(settingTheme.value as GlobalSettings["theme"]));
   settingSeverity.addEventListener("change", () => {
     const val = settingSeverity.value as GlobalSettings["minSeverity"];
     severitySelect.value = val;
@@ -1158,29 +1200,25 @@ async function init(): Promise<void> {
     try {
       localStorage.removeItem(RECENT_KEY);
     } catch {
-      // Ignore storage errors.
+      // Ignore.
     }
     renderRecentPaths([]);
-    setStatus("Recent scan history cleared.");
+    setStatus(statusBar, "Recent scan history cleared.");
   });
 
-  // Query backend version, scanner engine, and Windows Defender status.
   try {
     const info = await invoke<AppInfo>("get_app_info");
     appVersionEl.textContent = `v${info.version} • Offline security${
-      info.defenderAvailable ? " & Windows Defender malware" : ""
-    } scanner`;
+      info.defenderAvailable ? " & Windows Defender antivirus" : ""
+    }`;
     if (!info.engineReady) {
-      setStatus("Scanner engine not found. Run `npm run build` in repo root first.", true);
+      setStatus(statusBar, "Scanner engine not found. Run `npm run build` in repo root first.", true);
     }
-    // Quietly check for updates a few seconds after launch if enabled in global settings.
     if (currentSettings.autoCheckUpdates) {
-      setTimeout(() => {
-        checkForUpdates(false);
-      }, 3000);
+      setTimeout(() => checkForUpdates(false), 3000);
     }
   } catch {
-    // Plain browser preview without Tauri runtime.
+    // Plain browser preview.
   }
 }
 

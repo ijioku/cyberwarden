@@ -54,11 +54,12 @@ struct PrivacyItem {
     pid: Option<u32>,
 }
 
-// One running user process shown in the RAM & GPU Booster.
+// One grouped running user app shown in the RAM & GPU Booster.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct HeavyProcess {
-    pid: u32,
+    pids: Vec<u32>,
+    process_count: u32,
     name: String,
     ram_mb: f64,
     path: String,
@@ -374,7 +375,7 @@ $items | ConvertTo-Json -Depth 4 -Compress
         .collect()
 }
 
-// Inspect total/used RAM and the top memory-using non-system user applications.
+// Inspect total/used RAM and the top memory-using non-system user apps (grouped cleanly by app name).
 fn collect_ram_and_processes() -> (f64, f64, Vec<HeavyProcess>) {
     let my_pid = std::process::id();
     let script = format!(
@@ -384,27 +385,32 @@ $os = Get-CimInstance Win32_OperatingSystem
 $totalGb = [math]::Round($os.TotalVisibleMemorySize / 1MB, 1)
 $usedGb = [math]::Round(($os.TotalVisibleMemorySize - $os.FreePhysicalMemory) / 1MB, 1)
 
-# Never list core Windows system processes or CyberWarden itself.
-$protected = @('system','idle','registry','smss','csrss','wininit','services','lsass','svchost','dwm','explorer','winlogon','fontdrvhost','sihost','taskhostw','ctfmon','searchhost','startmenuexperiencehost','shellexperiencehost','msmpeng','securityhealthservice','cyberwarden-desktop','msedgewebview2')
-$heavyApps = @('chrome','msedge','brave','firefox','discord','whatsapp','whatsapp.root','telegram','steam','steamwebhelper','riotclientservices','riotclientux','spotify','code','antigravity','cursor','ollama','node','python','anydesk','slack','teams','ms-teams','notion','obs64')
+# Never list core Windows system/kernel processes (including Memory Compression) or CyberWarden itself.
+$protected = @('system','idle','registry','memory compression','smss','csrss','wininit','services','lsass','svchost','dwm','explorer','winlogon','fontdrvhost','sihost','taskhostw','ctfmon','searchhost','startmenuexperiencehost','shellexperiencehost','msmpeng','securityhealthservice','cyberwarden-desktop','msedgewebview2','runtimebroker','applicationframehost','textinputhost','widgets')
+$heavyApps = @('chrome','msedge','brave','firefox','discord','whatsapp','whatsapp.root','telegram','steam','steamwebhelper','riotclientservices','riotclientux','spotify','code','antigravity','cursor','ollama','node','python','anydesk','slack','teams','ms-teams','notion','obs64','claude')
 
-$procs = Get-Process | Where-Object {{
-  $_.Id -ne {my_pid} -and $_.WorkingSet64 -gt 40MB -and ($protected -notcontains $_.ProcessName.ToLower())
-}} | Sort-Object WorkingSet64 -Descending | Select-Object -First 18 | ForEach-Object {{
-  $n = $_.ProcessName.ToLower()
+$rawProcs = Get-Process | Where-Object {{
+  $_.Id -ne {my_pid} -and $_.WorkingSet64 -gt 20MB -and ($protected -notcontains $_.ProcessName.ToLower())
+}}
+
+$grouped = $rawProcs | Group-Object {{ $_.ProcessName.ToLower() }} | ForEach-Object {{
+  $first = $_.Group[0]
+  $sumMb = [math]::Round((($_.Group | Measure-Object WorkingSet64 -Sum).Sum) / 1MB, 1)
+  $n = $_.Name
   [pscustomobject]@{{
-    pid = [int]$_.Id
-    name = $_.ProcessName
-    ramMb = [math]::Round($_.WorkingSet64 / 1MB, 1)
-    path = if ($_.Path) {{ [string]$_.Path }} else {{ '' }}
+    pids = @($_.Group | ForEach-Object {{ [int]$_.Id }})
+    processCount = [int]$_.Count
+    name = $first.ProcessName
+    ramMb = $sumMb
+    path = if ($first.Path) {{ [string]$first.Path }} else {{ '' }}
     isHeavyApp = ($heavyApps -contains $n)
   }}
-}}
+}} | Where-Object {{ $_.ramMb -ge 50 }} | Sort-Object ramMb -Descending | Select-Object -First 15
 
 [pscustomobject]@{{
   totalGb = $totalGb
   usedGb = $usedGb
-  procs = @($procs)
+  procs = @($grouped)
 }} | ConvertTo-Json -Depth 4 -Compress
 "#
     );
@@ -423,7 +429,11 @@ $procs = Get-Process | Where-Object {{
         .map(|arr| {
             arr.iter()
                 .map(|p| HeavyProcess {
-                    pid: p["pid"].as_u64().unwrap_or(0) as u32,
+                    pids: p["pids"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|x| x.as_u64().map(|v| v as u32)).collect())
+                        .unwrap_or_default(),
+                    process_count: p["processCount"].as_u64().unwrap_or(1) as u32,
                     name: p["name"].as_str().unwrap_or("App").to_string(),
                     ram_mb: p["ramMb"].as_f64().unwrap_or(0.0),
                     path: p["path"].as_str().unwrap_or("").to_string(),
@@ -746,24 +756,64 @@ async fn remediate_system_threats() -> Result<String, String> {
     .map_err(|e| format!("Remediation worker failed: {e}"))?
 }
 
-// Close user-selected running processes (by PID) to free RAM and GPU memory.
+// Close user-selected running processes (by PID) to free RAM and GPU memory, reporting real errors honestly.
 #[tauri::command]
-async fn kill_processes(pids: Vec<u32>) -> Result<String, String> {
+async fn kill_processes(pids: Vec<u32>, elevate: Option<bool>) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let my_pid = std::process::id();
-        let mut closed = 0u32;
-        for pid in pids {
-            if pid == 0 || pid == my_pid {
-                continue;
+        let valid_pids: Vec<u32> = pids.into_iter().filter(|&p| p != 0 && p != my_pid).collect();
+        if valid_pids.is_empty() {
+            return Err("No valid process selected.".into());
+        }
+
+        // Elevated path (prompts Windows UAC) for Admin/SYSTEM services like AnyDesk.
+        if elevate == Some(true) {
+            let args_list = valid_pids
+                .iter()
+                .map(|p| format!("/PID {p}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let ps = format!(
+                "Start-Process -FilePath 'taskkill.exe' -ArgumentList '{args_list} /F /T' -Verb RunAs -Wait"
+            );
+            let mut cmd = Command::new("powershell");
+            cmd.args(["-NoProfile", "-NonInteractive", "-Command", &ps]);
+            hide_window(&mut cmd);
+            let out = cmd.output().map_err(|e| format!("Could not prompt Admin stop: {e}"))?;
+            if out.status.success() {
+                return Ok("Admin stop command completed.".into());
             }
+            return Err("Admin stop was cancelled or denied.".into());
+        }
+
+        let mut closed = 0u32;
+        let mut denied = 0u32;
+        for pid in valid_pids {
             let mut cmd = Command::new("taskkill");
             cmd.args(["/PID", &pid.to_string(), "/F", "/T"]);
             hide_window(&mut cmd);
             if let Ok(out) = cmd.output() {
                 if out.status.success() {
                     closed += 1;
+                } else {
+                    let err_text = String::from_utf8_lossy(&out.stderr).to_lowercase();
+                    if err_text.contains("access is denied") {
+                        denied += 1;
+                    }
                 }
             }
+        }
+
+        if closed == 0 && denied > 0 {
+            return Err(
+                "ACCESS_DENIED: This app runs as a Windows Administrator service (like AnyDesk). Click 'Stop as Admin' to close it with Windows permission."
+                    .into(),
+            );
+        }
+        if denied > 0 {
+            return Ok(format!(
+                "Closed {closed} process(es); {denied} required Administrator permission."
+            ));
         }
         Ok(format!(
             "Closed {closed} app process{}. RAM and GPU memory freed.",

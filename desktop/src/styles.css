@@ -154,10 +154,39 @@ h1 {
   color: var(--accent-fg);
 }
 
-/* Scanner input card with one subtle page-load scan beam. */
+/* Full-screen signature scan beam that sweeps smoothly across the entire window once on startup. */
+.fullscreen-scan-beam {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 3px;
+  background: linear-gradient(90deg, transparent, var(--beam), var(--teal), var(--beam), transparent);
+  box-shadow: 0 0 24px 5px var(--beam);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 90;
+  animation: sweep-fullscreen 1.45s cubic-bezier(0.4, 0, 0.2, 1) 0.1s 1 forwards;
+}
+
+@keyframes sweep-fullscreen {
+  0% { transform: translateY(0vh); opacity: 0; }
+  12% { opacity: 1; }
+  88% { opacity: 1; }
+  100% { transform: translateY(100vh); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fullscreen-scan-beam {
+    animation: none;
+    display: none;
+  }
+}
+
+/* Scanner input card — never shrink vertically so buttons are never clipped! */
 .scanner-card {
   position: relative;
-  overflow: hidden;
+  flex-shrink: 0;
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -165,35 +194,6 @@ h1 {
   display: flex;
   flex-direction: column;
   gap: 10px;
-}
-
-/* Signature single-pass scan beam on initial load. */
-.scan-beam {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  height: 2px;
-  background: var(--beam);
-  box-shadow: 0 0 14px 2px var(--beam);
-  opacity: 0;
-  pointer-events: none;
-  animation: sweep-once 1.3s ease-out 0.15s 1 forwards;
-}
-
-@keyframes sweep-once {
-  0% { transform: translateY(0); opacity: 0; }
-  15% { opacity: 1; }
-  85% { opacity: 1; }
-  100% { transform: translateY(150px); opacity: 0; }
-}
-
-/* Disable motion when the user requests reduced motion. */
-@media (prefers-reduced-motion: reduce) {
-  .scan-beam {
-    animation: none;
-    display: none;
-  }
 }
 
 /* Folder/file picker label and input row. */
@@ -792,4 +792,46 @@ h1 {
 .cache-preview li {
   font-family: var(--mono);
   word-break: break-all;
+}
+
+/* Clean collapsible dropdown cards for RAM apps, Cache Cleaner, and Startup Programs. */
+.dropdown-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.dropdown-summary {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 16px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.dropdown-summary::-webkit-details-marker {
+  display: none;
+}
+
+.dropdown-title {
+  font-size: 14.5px;
+  font-weight: 700;
+}
+
+.dropdown-hint {
+  font-size: 12px;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.dropdown-body {
+  padding: 0 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
 }
