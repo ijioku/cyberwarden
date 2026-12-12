@@ -1,0 +1,433 @@
+/* Color variables for light theme (default when system prefers light). */
+:root {
+  --bg: #f4f5f9;
+  --card: #ffffff;
+  --fg: #141824;
+  --muted: #5a6275;
+  --line: #e1e4ec;
+  --accent: #4f46e5;
+  --accent-fg: #ffffff;
+  --teal: #0f766e;
+  --crit: #b91c1c;
+  --high: #c2410c;
+  --med: #a16207;
+  --good: #0f766e;
+  --beam: rgba(15, 118, 110, 0.5);
+  --font: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --mono: "JetBrains Mono", Consolas, ui-monospace, monospace;
+}
+
+/* Follow device dark mode unless user explicitly chose Light. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e1118;
+    --card: #161b26;
+    --fg: #e8ebf2;
+    --muted: #9aa3b5;
+    --line: #262d3b;
+    --accent: #818cf8;
+    --accent-fg: #0e1118;
+    --teal: #3fc9b8;
+    --crit: #f87171;
+    --high: #fb923c;
+    --med: #facc15;
+    --good: #3fc9b8;
+    --beam: rgba(63, 201, 184, 0.55);
+    color-scheme: dark;
+  }
+}
+
+/* Explicit dark mode override from the System / Dark / Light switch. */
+:root[data-theme="dark"] {
+  --bg: #0e1118;
+  --card: #161b26;
+  --fg: #e8ebf2;
+  --muted: #9aa3b5;
+  --line: #262d3b;
+  --accent: #818cf8;
+  --accent-fg: #0e1118;
+  --teal: #3fc9b8;
+  --crit: #f87171;
+  --high: #fb923c;
+  --med: #facc15;
+  --good: #3fc9b8;
+  --beam: rgba(63, 201, 184, 0.55);
+  color-scheme: dark;
+}
+
+/* Reset sizing so padding never breaks narrow layouts. */
+* {
+  box-sizing: border-box;
+}
+
+/* Full-height desktop frame layout. */
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  font: 14px/1.5 var(--font);
+}
+
+/* Main vertical grid: header, scanner controls, optional result bar, expanding dashboard pane. */
+.shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  padding: 16px 20px;
+  gap: 12px;
+}
+
+/* Top bar with brand on left and theme switch on right. */
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* Brand logo and title pair. */
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Shield icon box. */
+.logo {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+}
+
+/* Compact header title and subtitle. */
+h1 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.2;
+}
+
+.subtitle {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* System / Dark / Light pill switcher. */
+.theme-switch {
+  display: inline-flex;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px;
+}
+
+.theme-switch button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: 600 12px var(--font);
+  padding: 5px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.theme-switch button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+/* Scanner input card with one subtle page-load scan beam. */
+.scanner-card {
+  position: relative;
+  overflow: hidden;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Signature single-pass scan beam on initial load. */
+.scan-beam {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  background: var(--beam);
+  box-shadow: 0 0 14px 2px var(--beam);
+  opacity: 0;
+  pointer-events: none;
+  animation: sweep-once 1.3s ease-out 0.15s 1 forwards;
+}
+
+@keyframes sweep-once {
+  0% { transform: translateY(0); opacity: 0; }
+  15% { opacity: 1; }
+  85% { opacity: 1; }
+  100% { transform: translateY(150px); opacity: 0; }
+}
+
+/* Disable motion when the user requests reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  .scan-beam {
+    animation: none;
+    display: none;
+  }
+}
+
+/* Folder picker label and input row. */
+.field-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.picker-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.picker-controls input {
+  flex: 1 1 280px;
+  min-width: 0;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px var(--mono);
+}
+
+/* Primary and secondary action buttons with snappy press feedback. */
+.btn {
+  border-radius: 9px;
+  padding: 9px 14px;
+  font: 600 13px var(--font);
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn.primary {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.btn.secondary {
+  background: var(--bg);
+  color: var(--fg);
+  border-color: var(--line);
+}
+
+/* Options row for --web toggle and minimum severity dropdown. */
+.options-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.severity-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.severity-field select {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 5px 8px;
+  font: 13px var(--font);
+}
+
+/* Recent folder shortcuts row. */
+.recent-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.recent-label {
+  color: var(--muted);
+}
+
+.recent-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.recent-chip {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font: 12px var(--mono);
+  cursor: pointer;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Live scan status text. */
+.status-bar {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.status-bar.error {
+  color: var(--crit);
+  font-weight: 600;
+}
+
+/* Summary ribbon shown once a scan completes. */
+.result-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 14px;
+}
+
+.grade-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.grade-badge {
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  font-size: 24px;
+  font-weight: 700;
+  color: #ffffff;
+  background: var(--good);
+}
+
+.grade-badge.warn {
+  background: var(--med);
+  color: #141824;
+}
+
+.grade-badge.bad {
+  background: var(--crit);
+}
+
+.score-line {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.score-line strong {
+  font-size: 16px;
+  color: var(--fg);
+}
+
+.dot {
+  margin: 0 6px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.chip {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+}
+
+.chip.crit { color: var(--crit); }
+.chip.high { color: var(--high); }
+.chip.med { color: var(--med); }
+.chip.ok { color: var(--good); }
+
+/* Expanding lower pane holding either the empty state or the full offline dashboard iframe. */
+.report-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.empty-state {
+  margin: auto;
+  text-align: center;
+  max-width: 520px;
+  padding: 24px;
+  color: var(--muted);
+}
+
+.empty-state h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+  color: var(--fg);
+}
+
+.dashboard-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  flex: 1 1 auto;
+}
+
+/* Utility class to toggle visibility cleanly. */
+.hidden {
+  display: none !important;
+}

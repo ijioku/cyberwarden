@@ -87,6 +87,26 @@ jobs:
 
 Leave out `web` (or set it to `"false"`) to scan only the AI coding setup files. The run shows each problem on the line where it was found, and gives you `score`, `grade` and `total-findings` outputs to use in later steps.
 
+## Windows Desktop App (`.exe` installer)
+
+CyberWarden also includes a standalone Windows desktop app in [`desktop/`](desktop/) built with Tauri v2 and NSIS. It bundles the scanner engine so users do not need Node.js installed.
+
+```powershell
+# From the repository root (builds dist/cli.cjs first)
+npm run build
+
+# Build the Windows installer (.exe)
+cd desktop
+npm install
+npm run tauri -- build
+```
+
+The installer is generated at `desktop/src-tauri/target/release/bundle/nsis/CyberWarden_1.7.0_x64-setup.exe`.
+
+## Arizen Terminal & Oriana Integration
+
+CyberWarden ships a local stdio MCP server (`cyberwarden mcp`) plus ready-to-use config and OriGuard wrappers in [`integrations/arizen/`](integrations/arizen/README.md) so Arizen Desktop, Oriana, and Python OriGuard agents can run security scans directly.
+
 ## Honest limits
 
 A scanner is a smoke alarm, not a fire brigade. It catches common, clear-cut mistakes quickly, but a clean result means "no known patterns found", not "impossible to hack". Use it alongside code review, testing, and two-factor login on your GitHub, hosting and domain accounts.

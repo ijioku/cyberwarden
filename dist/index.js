@@ -18614,7 +18614,7 @@ async function executeHookInSandbox(hookCommand, options = {}) {
     controller.abort();
   }, opts.timeout);
   try {
-    const result = await new Promise((resolve11) => {
+    const result = await new Promise((resolve12) => {
       const stdoutChunks = [];
       const stderrChunks = [];
       const child = spawn(hookCommand, [], {
@@ -18631,7 +18631,7 @@ async function executeHookInSandbox(hookCommand, options = {}) {
         stderrChunks.push(chunk);
       });
       child.on("close", (code) => {
-        resolve11({
+        resolve12({
           exitCode: code,
           stdout: Buffer.concat(stdoutChunks).toString("utf-8"),
           stderr: Buffer.concat(stderrChunks).toString("utf-8")
@@ -18639,13 +18639,13 @@ async function executeHookInSandbox(hookCommand, options = {}) {
       });
       child.on("error", (err) => {
         if (err.code === "ABORT_ERR" || err.name === "AbortError") {
-          resolve11({
+          resolve12({
             exitCode: null,
             stdout: Buffer.concat(stdoutChunks).toString("utf-8"),
             stderr: Buffer.concat(stderrChunks).toString("utf-8")
           });
         } else {
-          resolve11({
+          resolve12({
             exitCode: null,
             stdout: Buffer.concat(stdoutChunks).toString("utf-8"),
             stderr: Buffer.concat(stderrChunks).toString("utf-8") + `
@@ -20389,9 +20389,9 @@ var init_presets = __esm({
 });
 
 // src/policy/evaluate.ts
-import { readFileSync as readFileSync9, existsSync as existsSync11 } from "fs";
+import { readFileSync as readFileSync9, existsSync as existsSync12 } from "fs";
 function loadPolicy2(policyPath) {
-  if (!existsSync11(policyPath)) {
+  if (!existsSync12(policyPath)) {
     return { success: false, error: `Policy file not found: ${policyPath}` };
   }
   try {
@@ -20415,9 +20415,9 @@ function evaluatePolicy(policy, findings, score, files, options = {}) {
       actual: `Score = ${score.numericScore}`
     });
   }
-  const maxSeverityIndex = SEVERITY_ORDER2[policy.max_severity];
+  const maxSeverityIndex = SEVERITY_ORDER3[policy.max_severity];
   const exceedingFindings = findings.filter(
-    (f) => SEVERITY_ORDER2[f.severity] < maxSeverityIndex
+    (f) => SEVERITY_ORDER3[f.severity] < maxSeverityIndex
   );
   if (exceedingFindings.length > 0) {
     violations.push({
@@ -20772,13 +20772,13 @@ function generateExamplePolicy(pack = "enterprise", options = {}) {
   };
   return JSON.stringify(example, null, 2);
 }
-var SEVERITY_ORDER2, EXPIRING_SOON_DAYS, MS_PER_DAY;
+var SEVERITY_ORDER3, EXPIRING_SOON_DAYS, MS_PER_DAY;
 var init_evaluate = __esm({
   "src/policy/evaluate.ts"() {
     "use strict";
     init_types();
     init_presets();
-    SEVERITY_ORDER2 = {
+    SEVERITY_ORDER3 = {
       critical: 0,
       high: 1,
       medium: 2,
@@ -20792,10 +20792,10 @@ var init_evaluate = __esm({
 
 // src/policy/export.ts
 import { createHash as createHash4 } from "crypto";
-import { mkdirSync as mkdirSync6, writeFileSync as writeFileSync6 } from "fs";
+import { mkdirSync as mkdirSync7, writeFileSync as writeFileSync7 } from "fs";
 import { join as join11 } from "path";
 function exportPolicyPacks(options) {
-  mkdirSync6(options.outputDir, { recursive: true });
+  mkdirSync7(options.outputDir, { recursive: true });
   const summaries = listPolicyPacks();
   const selectedPacks = options.packs && options.packs.length > 0 ? options.packs : summaries.map((summary) => summary.id);
   const entries = [];
@@ -20810,7 +20810,7 @@ function exportPolicyPacks(options) {
     });
     const policyJson = stableJson(policy);
     const file = `${packId}-policy.json`;
-    writeFileSync6(join11(options.outputDir, file), policyJson);
+    writeFileSync7(join11(options.outputDir, file), policyJson);
     entries.push({
       id: summary.id,
       label: summary.label,
@@ -20823,7 +20823,7 @@ function exportPolicyPacks(options) {
     schema_version: POLICY_EXPORT_SCHEMA_VERSION,
     packs: entries
   };
-  writeFileSync6(join11(options.outputDir, "manifest.json"), stableJson(manifest));
+  writeFileSync7(join11(options.outputDir, "manifest.json"), stableJson(manifest));
   return manifest;
 }
 function stableJson(value) {
@@ -20848,21 +20848,21 @@ var init_export = __esm({
 // src/policy/promote.ts
 import { createHash as createHash5 } from "crypto";
 import {
-  existsSync as existsSync12,
-  mkdirSync as mkdirSync7,
+  existsSync as existsSync13,
+  mkdirSync as mkdirSync8,
   readFileSync as readFileSync10,
-  writeFileSync as writeFileSync7
+  writeFileSync as writeFileSync8
 } from "fs";
 import {
-  dirname as dirname5,
+  dirname as dirname6,
   isAbsolute,
   join as join12
 } from "path";
 function promotePolicyPack(options) {
   const manifest = readExportManifest(options.manifestPath);
   const entry = selectPolicyPack(manifest.packs, options.pack);
-  const sourceFile = isAbsolute(entry.file) ? entry.file : join12(dirname5(options.manifestPath), entry.file);
-  if (!existsSync12(sourceFile)) {
+  const sourceFile = isAbsolute(entry.file) ? entry.file : join12(dirname6(options.manifestPath), entry.file);
+  if (!existsSync13(sourceFile)) {
     throw new Error(`Policy file not found: ${sourceFile}`);
   }
   const policyJson = readFileSync10(sourceFile, "utf-8");
@@ -20883,8 +20883,8 @@ function promotePolicyPack(options) {
   const dryRun = Boolean(options.dryRun);
   const promoted = !dryRun;
   if (!dryRun) {
-    mkdirSync7(dirname5(options.outputPath), { recursive: true });
-    writeFileSync7(options.outputPath, policyJson);
+    mkdirSync8(dirname6(options.outputPath), { recursive: true });
+    writeFileSync8(options.outputPath, policyJson);
   }
   return {
     manifestPath: options.manifestPath,
@@ -20951,7 +20951,7 @@ function buildPromotionReviewItems(options) {
   ];
 }
 function readExportManifest(manifestPath) {
-  if (!existsSync12(manifestPath)) {
+  if (!existsSync13(manifestPath)) {
     throw new Error(`Policy export manifest not found: ${manifestPath}`);
   }
   const raw = JSON.parse(readFileSync10(manifestPath, "utf-8"));
@@ -21055,9 +21055,9 @@ var init_types2 = __esm({
 });
 
 // src/baseline/compare.ts
-import { readFileSync as readFileSync11, writeFileSync as writeFileSync8, existsSync as existsSync13 } from "fs";
-import { dirname as dirname6 } from "path";
-import { mkdirSync as mkdirSync8 } from "fs";
+import { readFileSync as readFileSync11, writeFileSync as writeFileSync9, existsSync as existsSync14 } from "fs";
+import { dirname as dirname7 } from "path";
+import { mkdirSync as mkdirSync9 } from "fs";
 function saveBaseline(findings, score, outputPath) {
   const serialized = {
     version: 1,
@@ -21072,14 +21072,14 @@ function saveBaseline(findings, score, outputPath) {
       fingerprint: fingerprintFinding(f)
     }))
   };
-  const dir = dirname6(outputPath);
-  if (!existsSync13(dir)) {
-    mkdirSync8(dir, { recursive: true });
+  const dir = dirname7(outputPath);
+  if (!existsSync14(dir)) {
+    mkdirSync9(dir, { recursive: true });
   }
-  writeFileSync8(outputPath, JSON.stringify(serialized, null, 2));
+  writeFileSync9(outputPath, JSON.stringify(serialized, null, 2));
 }
 function loadBaseline(baselinePath) {
-  if (!existsSync13(baselinePath)) return null;
+  if (!existsSync14(baselinePath)) return null;
   try {
     const raw = readFileSync11(baselinePath, "utf-8");
     const parsed = JSON.parse(raw);
@@ -21622,7 +21622,7 @@ async function verifyPackages(packages, options = {}) {
       }
     }
     const overallSeverity = risks.length > 0 ? risks.reduce(
-      (worst, r) => SEVERITY_ORDER3[r.severity] < SEVERITY_ORDER3[worst.severity] ? r : worst
+      (worst, r) => SEVERITY_ORDER4[r.severity] < SEVERITY_ORDER4[worst.severity] ? r : worst
     ).severity : "info";
     verifications.push({
       package: pkg,
@@ -21813,13 +21813,13 @@ function assessRegistryRisks(meta) {
   }
   return risks;
 }
-var SEVERITY_ORDER3, GIT_COMMIT_HASH, EXACT_NPM_VERSION;
+var SEVERITY_ORDER4, GIT_COMMIT_HASH, EXACT_NPM_VERSION;
 var init_verify = __esm({
   "src/supply-chain/verify.ts"() {
     "use strict";
     init_types3();
     init_cve_database();
-    SEVERITY_ORDER3 = {
+    SEVERITY_ORDER4 = {
       critical: 0,
       high: 1,
       medium: 2,
@@ -21955,9 +21955,9 @@ var init_supply_chain = __esm({
 // src/index.ts
 init_scanner();
 import { Command } from "commander";
-import { resolve as resolve10 } from "path";
-import { dirname as dirname7, join as join13 } from "path";
-import { existsSync as existsSync14, writeFileSync as writeFileSync9, appendFileSync as appendFileSync2, mkdirSync as mkdirSync9 } from "fs";
+import { resolve as resolve11 } from "path";
+import { dirname as dirname8, join as join13 } from "path";
+import { existsSync as existsSync15, writeFileSync as writeFileSync10, appendFileSync as appendFileSync2, mkdirSync as mkdirSync10 } from "fs";
 
 // src/rules/external.ts
 import { existsSync as existsSync3, readFileSync as readFileSync3 } from "fs";
@@ -27528,7 +27528,7 @@ function checkRateLimit(ip, maxRequests) {
   return true;
 }
 function readBody(req, maxSize) {
-  return new Promise((resolve11, reject) => {
+  return new Promise((resolve12, reject) => {
     const chunks = [];
     let totalSize = 0;
     req.on("data", (chunk) => {
@@ -27541,7 +27541,7 @@ function readBody(req, maxSize) {
       chunks.push(chunk);
     });
     req.on("end", () => {
-      resolve11(Buffer.concat(chunks).toString("utf-8"));
+      resolve12(Buffer.concat(chunks).toString("utf-8"));
     });
     req.on("error", (err) => {
       reject(err);
@@ -27754,10 +27754,214 @@ function startMiniClaw(config) {
   return startServer(fullConfig);
 }
 
+// src/mcp/server.ts
+init_scanner();
+import { createInterface } from "readline";
+import { existsSync as existsSync6, mkdirSync as mkdirSync4, writeFileSync as writeFileSync5 } from "fs";
+import { dirname as dirname3, resolve as resolve7 } from "path";
+var SEVERITY_ORDER = ["critical", "high", "medium", "low", "info"];
+var MCP_TOOLS = [
+  {
+    name: "scan_folder",
+    description: "Scan a local folder for AI coding setup security issues (leaked keys, risky permissions, hooks, MCP servers, prompt injection, and Defense-in-Depth rules). Set web=true to also scan website/web-app code.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Absolute or relative path to the folder to scan" },
+        web: { type: "boolean", description: "Also scan website and web-app code (default: false)" },
+        minSeverity: {
+          type: "string",
+          enum: ["critical", "high", "medium", "low", "info"],
+          description: "Lowest severity to include in findings (default: low)"
+        }
+      },
+      required: ["path"]
+    }
+  },
+  {
+    name: "scan_web",
+    description: "Scan a website or web-app project folder with both AI-setup and web-app security rules enabled (SQL injection, XSS, weak hashing, secrets, webhooks, headers, and more).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Absolute or relative path to the project folder" },
+        minSeverity: {
+          type: "string",
+          enum: ["critical", "high", "medium", "low", "info"],
+          description: "Lowest severity to include in findings (default: low)"
+        }
+      },
+      required: ["path"]
+    }
+  },
+  {
+    name: "generate_dashboard",
+    description: "Run a CyberWarden scan on a folder and write a single offline interactive HTML dashboard report to disk.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Absolute or relative path to the folder to scan" },
+        outputPath: {
+          type: "string",
+          description: "Where to save the HTML file (default: cyberwarden-report.html inside the target folder)"
+        },
+        web: { type: "boolean", description: "Also scan website and web-app code (default: true)" }
+      },
+      required: ["path"]
+    }
+  }
+];
+function runSecurityScan(targetPath, web) {
+  return calculateScore(scan(targetPath, { web }));
+}
+function filterFindingsBySeverity(findings, minSeverity) {
+  const idx = SEVERITY_ORDER.indexOf(minSeverity ?? "low");
+  const cutoff = idx === -1 ? SEVERITY_ORDER.indexOf("low") : idx;
+  return findings.filter((f) => {
+    const fIdx = SEVERITY_ORDER.indexOf(f.severity);
+    return fIdx !== -1 && fIdx <= cutoff;
+  });
+}
+function callMcpTool(name, args, version) {
+  const rawPath = typeof args.path === "string" ? args.path.trim() : "";
+  if (!rawPath) {
+    return {
+      isError: true,
+      content: [{ type: "text", text: "Missing required argument: path" }]
+    };
+  }
+  const resolvedPath = resolve7(rawPath);
+  if (!existsSync6(resolvedPath)) {
+    return {
+      isError: true,
+      content: [{ type: "text", text: `Folder not found: ${resolvedPath}` }]
+    };
+  }
+  if (name === "scan_folder" || name === "scan_web") {
+    const web = name === "scan_web" ? true : args.web === true;
+    const minSeverity = typeof args.minSeverity === "string" ? args.minSeverity : "low";
+    const report = runSecurityScan(resolvedPath, web);
+    const filtered = filterFindingsBySeverity(report.findings, minSeverity);
+    const payload = {
+      targetPath: report.targetPath,
+      web,
+      grade: report.score.grade,
+      score: report.score.numericScore,
+      summary: report.summary,
+      findings: filtered.map((f) => ({
+        id: f.id,
+        severity: f.severity,
+        category: f.category,
+        title: f.title,
+        description: f.description,
+        file: f.file,
+        line: f.line,
+        evidence: f.evidence,
+        fix: f.fix
+      }))
+    };
+    return {
+      content: [{ type: "text", text: JSON.stringify(payload, null, 2) }]
+    };
+  }
+  if (name === "generate_dashboard") {
+    const web = args.web !== false;
+    const report = runSecurityScan(resolvedPath, web);
+    const outputArg = typeof args.outputPath === "string" && args.outputPath.trim() ? args.outputPath.trim() : resolve7(resolvedPath, "cyberwarden-report.html");
+    const outputFile = resolve7(outputArg);
+    mkdirSync4(dirname3(outputFile), { recursive: true });
+    const html = renderDashboard(report, { web, version });
+    writeFileSync5(outputFile, html, "utf-8");
+    const payload = {
+      targetPath: report.targetPath,
+      outputPath: outputFile,
+      web,
+      grade: report.score.grade,
+      score: report.score.numericScore,
+      totalFindings: report.summary.totalFindings
+    };
+    return {
+      content: [{ type: "text", text: JSON.stringify(payload, null, 2) }]
+    };
+  }
+  return {
+    isError: true,
+    content: [{ type: "text", text: `Unknown tool: ${name}` }]
+  };
+}
+function handleMcpRequest(request, version) {
+  if (request.id === void 0) {
+    return null;
+  }
+  const id = request.id;
+  const method = request.method ?? "";
+  if (method === "initialize") {
+    return {
+      jsonrpc: "2.0",
+      id,
+      result: {
+        protocolVersion: "2025-06-18",
+        capabilities: { tools: {} },
+        serverInfo: { name: "cyberwarden", version }
+      }
+    };
+  }
+  if (method === "ping") {
+    return { jsonrpc: "2.0", id, result: {} };
+  }
+  if (method === "tools/list") {
+    return {
+      jsonrpc: "2.0",
+      id,
+      result: { tools: MCP_TOOLS }
+    };
+  }
+  if (method === "tools/call") {
+    const params = request.params ?? {};
+    const toolName2 = typeof params.name === "string" ? params.name : "";
+    const toolArgs = params.arguments && typeof params.arguments === "object" ? params.arguments : {};
+    return {
+      jsonrpc: "2.0",
+      id,
+      result: callMcpTool(toolName2, toolArgs, version)
+    };
+  }
+  return {
+    jsonrpc: "2.0",
+    id,
+    error: { code: -32601, message: `Method not found: ${method}` }
+  };
+}
+function startMcpServer(version) {
+  const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  rl.on("line", (rawLine) => {
+    const line = rawLine.trim();
+    if (!line) return;
+    let parsed;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      const parseErr = {
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: -32700, message: "Invalid JSON" }
+      };
+      process.stdout.write(`${JSON.stringify(parseErr)}
+`);
+      return;
+    }
+    const response = handleMcpRequest(parsed, version);
+    if (response) {
+      process.stdout.write(`${JSON.stringify(response)}
+`);
+    }
+  });
+}
+
 // src/watch/watcher.ts
 init_scanner();
-import { watch, existsSync as existsSync6, readdirSync as readdirSync3, statSync as statSync5 } from "fs";
-import { resolve as resolve7 } from "path";
+import { watch, existsSync as existsSync7, readdirSync as readdirSync3, statSync as statSync5 } from "fs";
+import { resolve as resolve8 } from "path";
 
 // src/watch/diff.ts
 init_fingerprint();
@@ -27886,7 +28090,7 @@ async function sendWebhookAlert(drift, webhookUrl) {
 }
 
 // src/watch/watcher.ts
-var SEVERITY_ORDER = {
+var SEVERITY_ORDER2 = {
   critical: 0,
   high: 1,
   medium: 2,
@@ -27905,8 +28109,8 @@ function startWatcher(config) {
     scanCount = 1;
   }
   for (const watchPath of config.paths) {
-    const resolvedPath = resolve7(watchPath);
-    if (!existsSync6(resolvedPath)) continue;
+    const resolvedPath = resolve8(watchPath);
+    if (!existsSync7(resolvedPath)) continue;
     const isDir = statSync5(resolvedPath).isDirectory();
     if (!isDir) continue;
     try {
@@ -27988,7 +28192,7 @@ function collectWatchDirectories(rootPath) {
       if (!entry.isDirectory()) {
         continue;
       }
-      const childPath = resolve7(currentPath, entry.name);
+      const childPath = resolve8(currentPath, entry.name);
       directories.push(childPath);
       queue.push(childPath);
     }
@@ -28005,11 +28209,11 @@ function isRecursiveWatchUnsupported(error) {
 function performInitialScan(config) {
   try {
     const targetPath = config.paths[0];
-    if (!targetPath || !existsSync6(targetPath)) return null;
+    if (!targetPath || !existsSync7(targetPath)) return null;
     const result = scan(targetPath);
-    const minIndex = SEVERITY_ORDER[config.minSeverity];
+    const minIndex = SEVERITY_ORDER2[config.minSeverity];
     const filteredFindings = result.findings.filter(
-      (f) => SEVERITY_ORDER[f.severity] <= minIndex
+      (f) => SEVERITY_ORDER2[f.severity] <= minIndex
     );
     const report = calculateScore({ ...result, findings: filteredFindings });
     return createBaseline(filteredFindings, report.score);
@@ -28022,11 +28226,11 @@ function performInitialScan(config) {
 async function handleChange(config, currentBaseline, onResult) {
   try {
     const targetPath = config.paths[0];
-    if (!targetPath || !existsSync6(targetPath)) return;
+    if (!targetPath || !existsSync7(targetPath)) return;
     const result = scan(targetPath);
-    const minIndex = SEVERITY_ORDER[config.minSeverity];
+    const minIndex = SEVERITY_ORDER2[config.minSeverity];
     const filteredFindings = result.findings.filter(
-      (f) => SEVERITY_ORDER[f.severity] <= minIndex
+      (f) => SEVERITY_ORDER2[f.severity] <= minIndex
     );
     const report = calculateScore({ ...result, findings: filteredFindings });
     const newBaseline = createBaseline(filteredFindings, report.score);
@@ -28048,8 +28252,8 @@ async function handleChange(config, currentBaseline, onResult) {
 }
 
 // src/runtime/policy.ts
-import { readFileSync as readFileSync6, existsSync as existsSync7 } from "fs";
-import { resolve as resolve8 } from "path";
+import { readFileSync as readFileSync6, existsSync as existsSync8 } from "fs";
+import { resolve as resolve9 } from "path";
 
 // src/runtime/types.ts
 import { z as z2 } from "zod";
@@ -28101,27 +28305,27 @@ function generateDefaultPolicy() {
 }
 
 // src/runtime/evaluator.ts
-import { appendFileSync, existsSync as existsSync8, mkdirSync as mkdirSync4 } from "fs";
-import { dirname as dirname3 } from "path";
+import { appendFileSync, existsSync as existsSync9, mkdirSync as mkdirSync5 } from "fs";
+import { dirname as dirname4 } from "path";
 
 // src/runtime/install.ts
-import { readFileSync as readFileSync8, writeFileSync as writeFileSync5, existsSync as existsSync10, mkdirSync as mkdirSync5, renameSync } from "fs";
-import { join as join9, dirname as dirname4 } from "path";
+import { readFileSync as readFileSync8, writeFileSync as writeFileSync6, existsSync as existsSync11, mkdirSync as mkdirSync6, renameSync } from "fs";
+import { join as join9, dirname as dirname5 } from "path";
 
 // src/runtime/status.ts
-import { existsSync as existsSync9, readFileSync as readFileSync7 } from "fs";
-import { join as join8, resolve as resolve9 } from "path";
+import { existsSync as existsSync10, readFileSync as readFileSync7 } from "fs";
+import { join as join8, resolve as resolve10 } from "path";
 function defaultLogPath(targetPath) {
-  return resolve9(targetPath, ".agentshield", "runtime.ndjson");
+  return resolve10(targetPath, ".agentshield", "runtime.ndjson");
 }
 function runtimePolicyPath(targetPath) {
   return join8(targetPath, ".agentshield", "runtime-policy.json");
 }
 function getRuntimeStatus(targetPath) {
   const settingsPath = resolveSettingsPath(targetPath);
-  const settingsExists = existsSync9(settingsPath);
+  const settingsExists = existsSync10(settingsPath);
   const policyPath = runtimePolicyPath(targetPath);
-  const policyExists = existsSync9(policyPath);
+  const policyExists = existsSync10(policyPath);
   let settingsValid = false;
   let hookCount = 0;
   if (settingsExists) {
@@ -28151,13 +28355,13 @@ function getRuntimeStatus(targetPath) {
       if (result.success) {
         policyValid = true;
         const configuredLogPath = result.data.log?.path ?? ".agentshield/runtime.ndjson";
-        logPath = resolve9(targetPath, configuredLogPath);
+        logPath = resolve10(targetPath, configuredLogPath);
       }
     } catch {
       policyValid = false;
     }
   }
-  const logExists = existsSync9(logPath);
+  const logExists = existsSync10(logPath);
   const hookInstalled = hookCount > 0;
   let health;
   let checkExitCode;
@@ -28215,7 +28419,7 @@ function parseJsonObject(raw) {
   return parsed;
 }
 function readSettingsFile(settingsPath) {
-  if (!existsSync10(settingsPath)) {
+  if (!existsSync11(settingsPath)) {
     return { exists: false, valid: true, value: {} };
   }
   try {
@@ -28232,7 +28436,7 @@ function runtimePolicyPath2(targetPath) {
   return join9(targetPath, ".agentshield", "runtime-policy.json");
 }
 function hasValidRuntimePolicy(policyPath) {
-  if (!existsSync10(policyPath)) {
+  if (!existsSync11(policyPath)) {
     return false;
   }
   try {
@@ -28247,11 +28451,11 @@ function repairHint() {
 }
 function nextBackupPath(filePath) {
   const basePath = `${filePath}.agentshield.bak`;
-  if (!existsSync10(basePath)) {
+  if (!existsSync11(basePath)) {
     return basePath;
   }
   let index = 1;
-  while (existsSync10(`${basePath}.${index}`)) {
+  while (existsSync11(`${basePath}.${index}`)) {
     index += 1;
   }
   return `${basePath}.${index}`;
@@ -28263,13 +28467,13 @@ function backupFile(filePath) {
 }
 function installRuntimeAtPath(targetPath, settingsPath) {
   const policyPath = runtimePolicyPath2(targetPath);
-  const policyDir = dirname4(policyPath);
-  if (!existsSync10(policyDir)) {
-    mkdirSync5(policyDir, { recursive: true });
+  const policyDir = dirname5(policyPath);
+  if (!existsSync11(policyDir)) {
+    mkdirSync6(policyDir, { recursive: true });
   }
   let policyCreated = false;
-  if (!existsSync10(policyPath)) {
-    writeFileSync5(policyPath, generateDefaultPolicy());
+  if (!existsSync11(policyPath)) {
+    writeFileSync6(policyPath, generateDefaultPolicy());
     policyCreated = true;
   }
   const settingsState = readSettingsFile(settingsPath);
@@ -28300,11 +28504,11 @@ function installRuntimeAtPath(targetPath, settingsPath) {
   const updatedPreToolUse = [...preToolUse, HOOK_ENTRY];
   const updatedHooks = { ...hooks, PreToolUse: updatedPreToolUse };
   const updatedSettings = { ...settings, hooks: updatedHooks };
-  const dir = dirname4(settingsPath);
-  if (!existsSync10(dir)) {
-    mkdirSync5(dir, { recursive: true });
+  const dir = dirname5(settingsPath);
+  if (!existsSync11(dir)) {
+    mkdirSync6(dir, { recursive: true });
   }
-  writeFileSync5(settingsPath, JSON.stringify(updatedSettings, null, 2));
+  writeFileSync6(settingsPath, JSON.stringify(updatedSettings, null, 2));
   return {
     hookInstalled: true,
     policyCreated,
@@ -28326,7 +28530,7 @@ function installRuntime(targetPath) {
       message: `settings.json exists but could not be parsed. ${repairHint()}`
     };
   }
-  if (existsSync10(policyPath) && !hasValidRuntimePolicy(policyPath)) {
+  if (existsSync11(policyPath) && !hasValidRuntimePolicy(policyPath)) {
     return {
       hookInstalled: false,
       policyCreated: false,
@@ -28344,16 +28548,16 @@ function repairRuntime(targetPath) {
   let policyBackupPath;
   const settingsState = readSettingsFile(settingsPath);
   if (settingsState.exists && !settingsState.valid) {
-    const dir = dirname4(settingsPath);
-    if (!existsSync10(dir)) {
-      mkdirSync5(dir, { recursive: true });
+    const dir = dirname5(settingsPath);
+    if (!existsSync11(dir)) {
+      mkdirSync6(dir, { recursive: true });
     }
     settingsBackupPath = backupFile(settingsPath);
   }
-  if (existsSync10(policyPath) && !hasValidRuntimePolicy(policyPath)) {
-    const policyDir = dirname4(policyPath);
-    if (!existsSync10(policyDir)) {
-      mkdirSync5(policyDir, { recursive: true });
+  if (existsSync11(policyPath) && !hasValidRuntimePolicy(policyPath)) {
+    const policyDir = dirname5(policyPath);
+    if (!existsSync11(policyDir)) {
+      mkdirSync6(policyDir, { recursive: true });
     }
     policyBackupPath = backupFile(policyPath);
   }
@@ -28377,7 +28581,7 @@ function repairRuntime(targetPath) {
 }
 function uninstallRuntime(targetPath) {
   const settingsPath = resolveSettingsPath(targetPath);
-  if (!existsSync10(settingsPath)) {
+  if (!existsSync11(settingsPath)) {
     return { removed: false, message: "No settings.json found." };
   }
   const settingsState = readSettingsFile(settingsPath);
@@ -28398,14 +28602,14 @@ function uninstallRuntime(targetPath) {
   }
   const updatedHooks = { ...hooks, PreToolUse: filtered };
   const updatedSettings = { ...settings, hooks: updatedHooks };
-  writeFileSync5(settingsPath, JSON.stringify(updatedSettings, null, 2));
+  writeFileSync6(settingsPath, JSON.stringify(updatedSettings, null, 2));
   return { removed: true, message: "AgentShield runtime hook removed." };
 }
 function resolveSettingsPath(targetPath) {
   const claudeSettings = join9(targetPath, ".claude", "settings.json");
-  if (existsSync10(claudeSettings)) return claudeSettings;
+  if (existsSync11(claudeSettings)) return claudeSettings;
   const directSettings = join9(targetPath, "settings.json");
-  if (existsSync10(directSettings)) return directSettings;
+  if (existsSync11(directSettings)) return directSettings;
   return claudeSettings;
 }
 
@@ -28536,29 +28740,29 @@ function createScanLogger(logPath, logFormat) {
     },
     flush() {
       if (logPath && logFormat === "json") {
-        writeFileSync9(logPath, JSON.stringify(entries, null, 2));
+        writeFileSync10(logPath, JSON.stringify(entries, null, 2));
       }
     }
   };
 }
 var program = new Command();
-var SEVERITY_ORDER4 = ["critical", "high", "medium", "low", "info"];
+var SEVERITY_ORDER5 = ["critical", "high", "medium", "low", "info"];
 program.name("cyberwarden").description("Security auditor for AI agent configurations").version("1.7.0");
 function emitReportOutput(output, outputPath) {
   if (!outputPath) {
     console.log(output);
     return;
   }
-  const resolvedOutput = resolve10(outputPath);
-  mkdirSync9(dirname7(resolvedOutput), { recursive: true });
-  writeFileSync9(resolvedOutput, output);
+  const resolvedOutput = resolve11(outputPath);
+  mkdirSync10(dirname8(resolvedOutput), { recursive: true });
+  writeFileSync10(resolvedOutput, output);
   console.log(`Report written to: ${resolvedOutput}`);
 }
 function collectOption(value, previous) {
   return [...previous, value];
 }
 function severityIndex(severity) {
-  return SEVERITY_ORDER4.indexOf(severity);
+  return SEVERITY_ORDER5.indexOf(severity);
 }
 function filterFindingsByMinSeverity(findings, minSeverity) {
   const minIndex = severityIndex(minSeverity);
@@ -28591,7 +28795,7 @@ program.command("scan").description("Scan a Claude Code configuration directory 
   []
 ).option("--policy <path>", "Validate against an organization policy file").option("--evidence-pack <dir>", "Write a portable evidence bundle for audits and security reviews").option("--remediation-plan <path>", "Write a stable-fingerprint JSON remediation plan").option("--no-evidence-redact", "Disable evidence-pack redaction of local paths, usernames, emails, and token-shaped strings").option("--min-severity <severity>", "Minimum severity to report: critical, high, medium, low, info", "info").option("-v, --verbose", "Show detailed output", false).action(async (options) => {
   const targetPath = resolveTargetPath(options.path);
-  if (!existsSync14(targetPath)) {
+  if (!existsSync15(targetPath)) {
     console.error(`Error: Path does not exist: ${targetPath}`);
     process.exit(1);
   }
@@ -28657,7 +28861,7 @@ program.command("scan").description("Scan a Claude Code configuration directory 
     logger.log({ level: "info", phase: "policy", message: "Validating against organization policy" });
     try {
       const { loadPolicy: loadOrgPolicy, evaluatePolicy: evaluatePolicy2, renderPolicyEvaluation: renderPolicyEvaluation2 } = await Promise.resolve().then(() => (init_policy(), policy_exports));
-      const policyResult = loadOrgPolicy(resolve10(options.policy));
+      const policyResult = loadOrgPolicy(resolve11(options.policy));
       if (!policyResult.success) {
         console.error(`
   Error: ${policyResult.error}
@@ -29132,11 +29336,11 @@ evidencePack.command("verify").description("Verify evidence-pack artifact digest
 var baseline = program.command("baseline").description("Create and inspect CyberWarden drift baselines");
 baseline.command("write").description("Scan a target and write the current findings as a baseline").option("-p, --path <path>", "Path to scan (default: ~/.claude or current dir)").requiredOption("-o, --output <path>", "Path to write the baseline JSON file").option("--min-severity <severity>", "Minimum severity to include: critical, high, medium, low, info", "info").option("--json", "Emit machine-readable baseline metadata", false).action(async (options) => {
   if (!validateMinSeverity(options.minSeverity)) {
-    console.error(`Error: --min-severity must be one of: ${SEVERITY_ORDER4.join(", ")}`);
+    console.error(`Error: --min-severity must be one of: ${SEVERITY_ORDER5.join(", ")}`);
     process.exit(1);
   }
   const targetPath = resolveTargetPath(options.path);
-  if (!existsSync14(targetPath)) {
+  if (!existsSync15(targetPath)) {
     console.error(`Error: Path does not exist: ${targetPath}`);
     process.exit(1);
   }
@@ -29147,7 +29351,7 @@ baseline.command("write").description("Scan a target and write the current findi
     findings: filterFindingsByMinSeverity(result.findings, options.minSeverity)
   };
   const report = calculateScore(filteredResult);
-  const outputPath = resolve10(options.output);
+  const outputPath = resolve11(options.output);
   saveBaseline2(filteredResult.findings, report.score, outputPath);
   const metadata = {
     baselinePath: outputPath,
@@ -29171,7 +29375,7 @@ baseline.command("write").description("Scan a target and write the current findi
 });
 program.command("watch").description("Continuously monitor config directories for security regressions").option("-p, --path <path>", "Path to watch (default: ~/.claude or current dir)").option("--debounce <ms>", "Debounce interval in milliseconds", "500").option("--alert <mode>", "Alert mode: terminal, webhook, both", "terminal").option("--webhook <url>", "Webhook URL for alerts").option("--min-severity <severity>", "Minimum severity to track: critical, high, medium, low, info", "info").option("--block", "Exit non-zero if critical findings detected (for CI integration)", false).action((options) => {
   const targetPath = resolveTargetPath(options.path);
-  if (!existsSync14(targetPath)) {
+  if (!existsSync15(targetPath)) {
     console.error(`Error: Path does not exist: ${targetPath}`);
     process.exit(1);
   }
@@ -29206,12 +29410,12 @@ program.command("watch").description("Continuously monitor config directories fo
   }
   console.log(`
   Performing initial scan to establish baseline...`);
-  const homeClaude = resolve10(
+  const homeClaude = resolve11(
     process.env.HOME ?? process.env.USERPROFILE ?? ".",
     ".claude"
   );
   const watchPaths = [targetPath];
-  if (existsSync14(homeClaude) && homeClaude !== targetPath) {
+  if (existsSync15(homeClaude) && homeClaude !== targetPath) {
     watchPaths.push(homeClaude);
     console.log(`  Also watching:  ${homeClaude}`);
   }
@@ -29251,7 +29455,7 @@ program.command("watch").description("Continuously monitor config directories fo
 });
 var runtime = program.command("runtime").description("Runtime monitoring \u2014 PreToolUse hook for policy enforcement");
 runtime.command("install").description("Install the CyberWarden PreToolUse hook into settings.json").option("-p, --path <path>", "Target directory (default: current directory)", ".").action((options) => {
-  const result = installRuntime(resolve10(options.path));
+  const result = installRuntime(resolve11(options.path));
   console.log(`
   CyberWarden Runtime Monitor
 `);
@@ -29267,7 +29471,7 @@ runtime.command("install").description("Install the CyberWarden PreToolUse hook 
   console.log();
 });
 runtime.command("uninstall").description("Remove the CyberWarden PreToolUse hook from settings.json").option("-p, --path <path>", "Target directory (default: current directory)", ".").action((options) => {
-  const result = uninstallRuntime(resolve10(options.path));
+  const result = uninstallRuntime(resolve11(options.path));
   console.log(`
   CyberWarden Runtime Monitor
 `);
@@ -29275,7 +29479,7 @@ runtime.command("uninstall").description("Remove the CyberWarden PreToolUse hook
 `);
 });
 runtime.command("status").description("Inspect runtime hook, policy, and logging readiness").option("-p, --path <path>", "Target directory (default: current directory)", ".").option("--json", "Output status as JSON", false).option("--check", "Exit non-zero when runtime monitor is not ready", false).action((options) => {
-  const result = getRuntimeStatus(resolve10(options.path));
+  const result = getRuntimeStatus(resolve11(options.path));
   if (options.json) {
     console.log(JSON.stringify(result, null, 2));
   } else {
@@ -29301,8 +29505,8 @@ runtime.command("status").description("Inspect runtime hook, policy, and logging
   }
 });
 runtime.command("repair").description("Back up invalid runtime files and restore a healthy monitor install").option("-p, --path <path>", "Target directory (default: current directory)", ".").action((options) => {
-  const result = repairRuntime(resolve10(options.path));
-  const status = getRuntimeStatus(resolve10(options.path));
+  const result = repairRuntime(resolve11(options.path));
+  const status = getRuntimeStatus(resolve11(options.path));
   console.log(`
   CyberWarden Runtime Monitor
 `);
@@ -29324,9 +29528,9 @@ runtime.command("repair").description("Back up invalid runtime files and restore
 var policyCmd = program.command("policy").description("Organization-wide security policy management");
 policyCmd.command("init").description("Generate an example organization policy file").option("-o, --output <path>", "Output path", ".agentshield/policy.json").option("--pack <pack>", "Policy pack preset: oss, team, enterprise, regulated, high-risk-hooks-mcp, ci-enforcement", "enterprise").option("--owner <owner>", "Policy owner identifier; repeat for multiple owners", collectOption, []).option("--name <name>", "Policy display name").action(async (options) => {
   const { generateExamplePolicy: generateExamplePolicy2, listPolicyPacks: listPolicyPacks2, PolicyPackSchema: PolicyPackSchema2 } = await Promise.resolve().then(() => (init_policy(), policy_exports));
-  const outputPath = resolve10(options.output);
+  const outputPath = resolve11(options.output);
   const packResult = PolicyPackSchema2.safeParse(options.pack);
-  if (existsSync14(outputPath)) {
+  if (existsSync15(outputPath)) {
     console.error(`
   Error: Policy file already exists at ${outputPath}
 `);
@@ -29339,11 +29543,11 @@ policyCmd.command("init").description("Generate an example organization policy f
 `);
     process.exit(1);
   }
-  const dir = resolve10(outputPath, "..");
-  if (!existsSync14(dir)) {
-    mkdirSync9(dir, { recursive: true });
+  const dir = resolve11(outputPath, "..");
+  if (!existsSync15(dir)) {
+    mkdirSync10(dir, { recursive: true });
   }
-  writeFileSync9(outputPath, generateExamplePolicy2(packResult.data, {
+  writeFileSync10(outputPath, generateExamplePolicy2(packResult.data, {
     name: options.name,
     owners: options.owner
   }));
@@ -29372,7 +29576,7 @@ policyCmd.command("export").description("Export policy pack JSON files with a ch
     }
     return result.data;
   }) : void 0;
-  const outputDir = resolve10(options.outputDir);
+  const outputDir = resolve11(options.outputDir);
   const manifest = exportPolicyPacks2({
     outputDir,
     packs,
@@ -29411,8 +29615,8 @@ policyCmd.command("promote").description("Promote a checksum-verified exported p
   }
   try {
     const result = promotePolicyPack2({
-      manifestPath: resolve10(options.manifest),
-      outputPath: resolve10(options.output),
+      manifestPath: resolve11(options.manifest),
+      outputPath: resolve11(options.output),
       pack: pack?.data,
       dryRun: options.dryRun
     });
@@ -29530,20 +29734,23 @@ miniclaw.command("start").description("Start the MiniClaw server").option("-p, -
     process.exit(1);
   });
 });
+program.command("mcp").description("Start a local stdio MCP server for Arizen Terminal, Oriana, and AI clients").action(() => {
+  startMcpServer(program.version() ?? "1.7.0");
+});
 program.parse();
 function resolveTargetPath(pathArg) {
   if (pathArg) {
-    return resolve10(pathArg);
+    return resolve11(pathArg);
   }
-  const localClaude = resolve10(process.cwd(), ".claude");
-  if (existsSync14(localClaude)) {
+  const localClaude = resolve11(process.cwd(), ".claude");
+  if (existsSync15(localClaude)) {
     return localClaude;
   }
-  const homeClaude = resolve10(
+  const homeClaude = resolve11(
     process.env.HOME ?? process.env.USERPROFILE ?? ".",
     ".claude"
   );
-  if (existsSync14(homeClaude)) {
+  if (existsSync15(homeClaude)) {
     return homeClaude;
   }
   return process.cwd();

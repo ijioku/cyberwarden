@@ -24,6 +24,8 @@ import { applyFixesVerified, renderFixVerification } from "./fixer/index.js";
 import { mapFindingsToControls, parseFrameworks, renderComplianceReport } from "./compliance/index.js";
 import { runInit, renderInitSummary } from "./init/index.js";
 import { startMiniClaw } from "./miniclaw/index.js";
+// Local stdio MCP server so Arizen Terminal and Oriana can run CyberWarden scans as tools.
+import { startMcpServer } from "./mcp/server.js";
 import { startWatcher } from "./watch/index.js";
 import type { AlertMode } from "./watch/types.js";
 import { getRuntimeStatus, installRuntime, repairRuntime, uninstallRuntime } from "./runtime/index.js";
@@ -1424,6 +1426,14 @@ miniclaw
       }
       process.exit(1);
     });
+  });
+
+// Start a local stdio MCP server for Arizen Terminal, Oriana, and other MCP clients.
+program
+  .command("mcp")
+  .description("Start a local stdio MCP server for Arizen Terminal, Oriana, and AI clients")
+  .action(() => {
+    startMcpServer(program.version() ?? "1.7.0");
   });
 
 program.parse();
