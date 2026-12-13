@@ -28,20 +28,40 @@ Updated 2026-12-12. Read this whole file before editing anything.
 
 ---
 
+## Interrupted Task (Do This First!)
+
+- **Re-bundle `CyberWarden_1.7.0_x64-setup.exe` for commit `07badff` (the 4-tab redesign):**
+  - The Rust binary (`desktop/src-tauri/target/release/cyberwarden-desktop.exe`) compiled cleanly, and `npx --prefix desktop tsc --noEmit` passed with 0 errors.
+  - However, the final `makensis` packaging step failed with `Access is denied. (os error 5)` because the previous CyberWarden app/installer was still open on Dozen's desktop.
+  - **Exact command to finish this interrupted task** (after making sure no CyberWarden window is open):
+    ```powershell
+    Remove-Item -Force -ErrorAction SilentlyContinue desktop\src-tauri\target\release\bundle\nsis\CyberWarden_1.7.0_x64-setup.exe
+    npm --prefix desktop run tauri -- build
+    ```
+  - **Acceptance check:** Command exits 0 and writes a fresh `desktop/src-tauri/target/release/bundle/nsis/CyberWarden_1.7.0_x64-setup.exe` (~25.2 MB) containing the 4-tab UI from commit `07badff`.
+
+---
+
 ## Next Atomic Steps (In Order)
 
-1. **Manual smoke test of the redesigned 4-tab installer (Dozen):**
-   - Close any running CyberWarden window (so the `.exe` is not locked), then run `desktop/src-tauri/target/release/bundle/nsis/CyberWarden_1.7.0_x64-setup.exe`.
-   - Verify all 4 tabs load cleanly, scan buttons are visible on **Virus & Malware Scan**, **RAM & Cache** groups Chrome cleanly without `Memory Compression`, and **Stop as Admin** works on AnyDesk in **Privacy & Spyware**.
-2. **One-time GitHub Secret + merge PR #1 (Dozen):**
+1. **Finish the interrupted `.exe` build above & smoke-test the 4-tab installer:**
+   - Run the newly built `CyberWarden_1.7.0_x64-setup.exe`.
+   - Verify: full-screen startup scan beam, all 4 tabs (`Project & File Scan`, `Virus & Malware Scan`, `RAM, GPU & Cache`, `Privacy & Spyware`), Virus scan buttons are no longer clipped, Chrome is grouped without `Memory Compression`, Cache Cleaner expands to preview files, and `Stop as Admin` works on elevated services like AnyDesk.
+2. **Fix stubborn startup apps like Riot Games (if still re-appearing):**
+   - Currently `collect_privacy_audit()` and `disable_startup_item()` in `desktop/src-tauri/src/lib.rs` only inspect/remove `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
+   - Extend them to also inspect (and optionally disable with UAC elevation) `HKLM\Software\Microsoft\Windows\CurrentVersion\Run` and user Startup folder / Scheduled Tasks so apps like `RiotClient` don't silently stay enabled.
+3. **One-time GitHub Secret + merge PR #1 + verify live auto-update (Dozen):**
    - Copy `%USERPROFILE%\.tauri\cyberwarden.key` to GitHub secret `TAURI_SIGNING_PRIVATE_KEY` at `https://github.com/ijioku/cyberwarden/settings/secrets/actions`.
    - Merge PR #1 (`https://github.com/ijioku/cyberwarden/pull/1`).
-   - Tag `v1.7.1` (after bumping `version` in `package.json`, `desktop/package.json`, `desktop/src-tauri/Cargo.toml`, `desktop/src-tauri/tauri.conf.json`) to verify end-to-end in-app auto-update!
-3. **Optional — Incremental Deep Scan Cache & Cancel Scan button (Claude next):**
-   - Add a **Cancel Scan** button in `desktop/src-tauri/src/lib.rs` (store running `MpCmdRun.exe` child PID in Tauri state so clicking Cancel kills it cleanly).
-   - Optionally add a local incremental scan cache (path + size + mtime) for faster repeat Deep Scans.
-4. **Optional — Separate Standalone PC Guard App (New Repo `C:\dev\cyberwarden-guard`):**
-   - Dozen wants to spin out the Full-PC Virus, Spyware & Cleaner engine into its own standalone Windows `.exe` app (personal use first, potential standalone product + CyberWarden Pro bundle). Start that in a dedicated repo/chat after PR #1 merges.
+   - Bump version to `1.7.1` (in `package.json`, `desktop/package.json`, `desktop/src-tauri/Cargo.toml`, `desktop/src-tauri/tauri.conf.json`) and push tag `v1.7.1` so GitHub Actions publishes `latest.json` + signed `.exe` and Dozen can verify one-click in-app auto-updating.
+4. **Connect to Arizen Desktop & Oriana (`C:\dev\orikella`):**
+   - Paste `integrations/arizen/mcp-connector.json` into **Arizen → Settings → Connectors → Import JSON** and copy `skills/cyberwarden-security-scan/SKILL.md` into **Settings → Skills**.
+   - Optionally wire `integrations/arizen/origuard_tool.py` into `C:\dev\orikella\v15.2` with `.zen` rules (`never_do: cyberwarden_scan = allow`, `never_do: cyberwarden_fix = ask`).
+5. **Optional — Cancel Scan button & Incremental Deep Scan Cache:**
+   - Store the active `MpCmdRun.exe` child PID in Tauri state in `desktop/src-tauri/src/lib.rs` and add a **Cancel Scan** button to the Virus & Malware tab.
+   - Add a local incremental scan cache (path + size + mtime) to make repeat Deep Full-PC Scans 5x–10x faster.
+6. **Optional — Separate Standalone PC Guard App (New Repo `C:\dev\cyberwarden-guard`):**
+   - Spin out the Full-PC Virus, Spyware ("Who's Watching Me?"), RAM/GPU Booster, and Safe Cache Cleaner into its own standalone Windows `.exe` app (personal use first, potential standalone product + CyberWarden Pro bundle). Start in a dedicated repo after PR #1 merges.
 
 ---
 
