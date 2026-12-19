@@ -1,18 +1,45 @@
 # NEXT STEPS: CyberWarden Windows Desktop App (Handoff for Claude)
 
-Updated 2026-12-12. Read this whole file before editing anything.
+Updated 2026-12-19. Read this whole file before editing anything.
 **Strict Rules:**
 - **Never sign, tag, or credit any AI** in commits, PRs, branches, READMEs, or code. Git identity is `ijioku` (`112877441+ijioku@users.noreply.github.com`).
 - **Never push directly to `main`.** Work on branch `feat/windows-desktop-app` (Pull Request #1: `https://github.com/ijioku/cyberwarden/pull/1`).
 - **Keep the GitHub Marketplace Action untouched:** `action.yml` → `dist/action.js` must keep passing `tests/action.test.ts` (28/28).
 - **Plain-English comments:** Every line or small group of lines you write or change gets a simple comment on the line above it.
+- **No secret-shaped literals in tests:** Build synthetic canary keys at runtime (`["sk", "live", "CANARY..."].join("_")`) so GitHub Push Protection (`GH013`) never blocks a push.
+
+---
+
+## Interrupted Task (Do This First!)
+
+- **Re-bundle `CyberWarden_1.7.0_x64-setup.exe` for the 4-tab redesign (`07cac00`) + latest 285-rule engine (`4bfda78`):**
+  - The Rust binary compiled cleanly earlier, and `npx --prefix desktop tsc --noEmit` passed with 0 errors.
+  - The previous `makensis` step failed with `Access is denied. (os error 5)` because CyberWarden was open on Dozen's desktop. No `cyberwarden*` process is running right now, so it is clear to rebuild.
+  - **Exact commands to finish** (in **PowerShell (Normal)** inside `C:\dev\cyberwarden`):
+    ```powershell
+    Remove-Item -Force -ErrorAction SilentlyContinue desktop\src-tauri\target\release\bundle\nsis\CyberWarden_1.7.0_x64-setup.exe
+    npm --prefix desktop run tauri -- build
+    ```
+  - **Acceptance check:** Exits 0 and writes a fresh `desktop/src-tauri/target/release/bundle/nsis/CyberWarden_1.7.0_x64-setup.exe` (~25.2 MB) containing the 4-tab UI AND all 285 rules from `dist/cli.cjs`.
 
 ---
 
 ## Current State Right Now
 
-- **Branch:** `feat/windows-desktop-app` (PR #1 open against `main`, CI & action tests verified).
-- **What is built & passing (`tsc --noEmit` exit 0, `npm run build` exit 0, 2,371+ core/analysis/misc tests + 6 MCP tests + 28 action tests passing):**
+- **Branch:** `feat/windows-desktop-app` at commit `4bfda78` (in sync with `origin/feat/windows-desktop-app`; PR #1 open against `main`).
+- **Local untracked file:** `client-report.html` (generated demo report for Lagos Bistro / Dozen Digital — do **not** commit).
+- **Verified passing:**
+  - `npm run typecheck && npm run build`: exit 0 (`dist/index.js`, `dist/action.js`, `dist/cli.cjs` all rebuilt with 285 rules).
+  - `npx vitest run tests/gate/gate.test.ts tests/purple-team/purple-team-10-rounds.test.ts tests/action.test.ts tests/mcp/server.test.ts`: **50/50 passed** (6 Gate + 10 Purple Team + 28 Action + 6 MCP).
+  - `npm run corpus:gate`: **11/11 attacks detected (100%)**.
+  - `examples/fixed-shop` (`--web`): **Grade A (100/100, 0 findings)**.
+  - `examples/vulnerable-shop` (`--web --format gate`): **Grade D (50/100, `passed: false`, 14 blockers, 9 warnings)**.
+- **What is built (new since 2026-12-12 in `4bfda78`):**
+  - **10-Round Purple Team defenses (`src/rules/purple-team.ts`, `tests/purple-team/purple-team-10-rounds.test.ts`):** 11 hardened rules with fast O(n) pre-checks (Prototype Pollution, obfuscated `eval`/`vm`, JWT `decode`/`none`, NoSQL injection, SSRF decimal/hex/IPv6 evasion, Base64 secret smuggling, Trojan Source BiDi/Unicode Tag smuggling, stealth PowerShell `-enc`/`${IFS}` hooks, disabled TLS, timing-unsafe `===`, OS command injection).
+  - **Noise filter, `.cyberwardenignore` & `--format gate` (`src/gate/index.ts`, `src/index.ts`):** Drops lockfile wildcard noise, `node_modules/`, `dist/`, `examples/`, test files, and custom `.cyberwardenignore` patterns; emits Orichestra JSON (`schemaVersion: "1.0"`, `passed`, `grade`, `score`, `blockerCount`, `warningCount`, `filteredNoiseCount`, `blockers[]`, `warnings[]`, `coReviewPrompt`).
+  - **Crash-safe Orichestra pre-publish gate runner (`integrations/arizen/orichestra-gate.ts`):** Read-only out-of-process wrapper (`shell: false`, 30s timeout, never runs `--fix`); fails open gracefully if CyberWarden is missing/errors.
+  - **White-label client report branding & local tier check (`src/reporter/dashboard.ts`, `src/entitlement/index.ts`):** `--client-name` and `--agency-name` flags for offline dashboards; offline `free` / `pro` / `owner` entitlement keeping Dozen's personal/dev builds unlocked.
+- **Previously built on this branch:**
   1. **Self-contained CLI bundle (`dist/cli.cjs`):** Built via `tsup.config.ts`, bundled with `node.exe` inside Tauri resources via `desktop/scripts/stage-engine.mjs` so end users need zero Node.js installed.
   2. **Local stdio MCP server (`cyberwarden mcp` in `src/mcp/server.ts`):** Exposes `scan_folder`, `scan_web`, `generate_dashboard` for Arizen Desktop & Oriana (`C:\dev\orikella`). Integration kit is in `integrations/arizen/`.
   3. **Tauri v2 Windows Desktop App (`desktop/`):**
@@ -25,20 +52,6 @@ Updated 2026-12-12. Read this whole file before editing anything.
      - **Global Settings modal (`⚙ Settings`):** Saves Theme (synced to both app & embedded dashboard), Default Severity, `--web`, Malware Scan, Auto-open Export, Auto-check Updates, Check Now, Clear History.
      - **Built-in Auto-Updater (`@tauri-apps/plugin-updater` + `@tauri-apps/plugin-process`):** Points to `https://github.com/ijioku/cyberwarden/releases/latest/download/latest.json` (`installMode: "passive"`). Public key is in `desktop/src-tauri/tauri.conf.json`; private key is on Dozen's PC at `%USERPROFILE%\.tauri\cyberwarden.key` (NEVER commit it).
   4. **Windows CI workflow (`.github/workflows/desktop-build.yml`):** Builds `.exe` on PRs; on `v*` tags signs the `.exe`, generates `latest.json`, and attaches both to GitHub Releases when `TAURI_SIGNING_PRIVATE_KEY` secret is set.
-
----
-
-## Interrupted Task (Do This First!)
-
-- **Re-bundle `CyberWarden_1.7.0_x64-setup.exe` for commit `07badff` (the 4-tab redesign):**
-  - The Rust binary (`desktop/src-tauri/target/release/cyberwarden-desktop.exe`) compiled cleanly, and `npx --prefix desktop tsc --noEmit` passed with 0 errors.
-  - However, the final `makensis` packaging step failed with `Access is denied. (os error 5)` because the previous CyberWarden app/installer was still open on Dozen's desktop.
-  - **Exact command to finish this interrupted task** (after making sure no CyberWarden window is open):
-    ```powershell
-    Remove-Item -Force -ErrorAction SilentlyContinue desktop\src-tauri\target\release\bundle\nsis\CyberWarden_1.7.0_x64-setup.exe
-    npm --prefix desktop run tauri -- build
-    ```
-  - **Acceptance check:** Command exits 0 and writes a fresh `desktop/src-tauri/target/release/bundle/nsis/CyberWarden_1.7.0_x64-setup.exe` (~25.2 MB) containing the 4-tab UI from commit `07badff`.
 
 ---
 
@@ -79,7 +92,7 @@ Updated 2026-12-12. Read this whole file before editing anything.
 - **Repo:** `C:\dev\cyberwarden` (`https://github.com/ijioku/cyberwarden`)
 - **PR #1:** `https://github.com/ijioku/cyberwarden/pull/1` (branch `feat/windows-desktop-app`)
 - **Arizen / Oriana repo:** `C:\dev\orikella` (`https://github.com/ijioku/arizen`, private)
-- **Root verify:** `npm run typecheck && npm run build && npx vitest run tests/mcp/server.test.ts tests/action.test.ts`
+- **Root verify:** `npm run typecheck && npm run build && npm run corpus:gate && npx vitest run tests/gate/gate.test.ts tests/purple-team/purple-team-10-rounds.test.ts tests/mcp/server.test.ts tests/action.test.ts`
 - **Desktop typecheck:** `npx --prefix desktop tsc --noEmit`
 - **Desktop `.exe` build:** `npm --prefix desktop run tauri -- build`
 - **Installer output:** `desktop/src-tauri/target/release/bundle/nsis/CyberWarden_1.7.0_x64-setup.exe`
