@@ -10,20 +10,6 @@ Updated 2026-12-19. Read this whole file before editing anything.
 
 ---
 
-## Interrupted Task (Do This First!)
-
-- **Re-bundle `CyberWarden_1.7.0_x64-setup.exe` for the 4-tab redesign (`07cac00`) + latest 285-rule engine (`4bfda78`):**
-  - The Rust binary compiled cleanly earlier, and `npx --prefix desktop tsc --noEmit` passed with 0 errors.
-  - The previous `makensis` step failed with `Access is denied. (os error 5)` because CyberWarden was open on Dozen's desktop. No `cyberwarden*` process is running right now, so it is clear to rebuild.
-  - **Exact commands to finish** (in **PowerShell (Normal)** inside `C:\dev\cyberwarden`):
-    ```powershell
-    Remove-Item -Force -ErrorAction SilentlyContinue desktop\src-tauri\target\release\bundle\nsis\CyberWarden_1.7.0_x64-setup.exe
-    npm --prefix desktop run tauri -- build
-    ```
-  - **Acceptance check:** Exits 0 and writes a fresh `desktop/src-tauri/target/release/bundle/nsis/CyberWarden_1.7.0_x64-setup.exe` (~25.2 MB) containing the 4-tab UI AND all 285 rules from `dist/cli.cjs`.
-
----
-
 ## Current State Right Now
 
 - **Branch:** `feat/windows-desktop-app` at commit `4bfda78` (in sync with `origin/feat/windows-desktop-app`; PR #1 open against `main`).
@@ -57,8 +43,8 @@ Updated 2026-12-19. Read this whole file before editing anything.
 
 ## Next Atomic Steps (In Order)
 
-1. **Finish the interrupted `.exe` build above & smoke-test the 4-tab installer:**
-   - Run the newly built `CyberWarden_1.7.0_x64-setup.exe`.
+1. **Smoke-test the 4-tab installer (built 2026-12-19, 25.25 MiB, bundled `cli.cjs` hash matches root `dist/cli.cjs`):**
+   - Run `desktop/src-tauri/target/release/bundle/nsis/CyberWarden_1.7.0_x64-setup.exe`.
    - Verify: full-screen startup scan beam, all 4 tabs (`Project & File Scan`, `Virus & Malware Scan`, `RAM, GPU & Cache`, `Privacy & Spyware`), Virus scan buttons are no longer clipped, Chrome is grouped without `Memory Compression`, Cache Cleaner expands to preview files, and `Stop as Admin` works on elevated services like AnyDesk.
 2. **Fix stubborn startup apps like Riot Games (if still re-appearing):**
    - Currently `collect_privacy_audit()` and `disable_startup_item()` in `desktop/src-tauri/src/lib.rs` only inspect/remove `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
