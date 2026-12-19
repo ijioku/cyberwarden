@@ -18,6 +18,8 @@ import { harnessRules } from "./harnesses.js";
 import { defenseInDepthRules } from "./defense-in-depth.js";
 // CyberWarden: web-app rules (only run on web files found by `scan --web`).
 import { webAppRules } from "./webapp.js";
+// CyberWarden: Purple-Team hardened rules (evasion, obfuscation, and advanced web/agent defenses).
+import { purpleTeamRules } from "./purple-team.js";
 
 /**
  * Returns all built-in security rules.
@@ -47,5 +49,7 @@ export function getBuiltinRules(): ReadonlyArray<Rule> {
     ...defenseInDepthRules,
     // Web-app rules.
     ...webAppRules,
+    // Purple-Team hardened rules.
+    ...purpleTeamRules,
   ];
 }

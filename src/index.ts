@@ -11,6 +11,10 @@ import { renderTerminalReport } from "./reporter/terminal.js";
 import { renderJsonReport, renderMarkdownReport } from "./reporter/json.js";
 import { renderHtmlReport } from "./reporter/html.js";
 import { renderDashboard } from "./reporter/dashboard.js";
+// Pre-publish noise-filtered security gate JSON renderer for Arizen Orichestra.
+import { renderGateJson } from "./gate/index.js";
+// Local tier & entitlement check (keeps personal/owner builds unlocked).
+import { hasProAccess } from "./entitlement/index.js";
 import { renderSarifReport } from "./reporter/sarif.js";
 import {
   inspectEvidencePack,
@@ -24,6 +28,8 @@ import { applyFixesVerified, renderFixVerification } from "./fixer/index.js";
 import { mapFindingsToControls, parseFrameworks, renderComplianceReport } from "./compliance/index.js";
 import { runInit, renderInitSummary } from "./init/index.js";
 import { startMiniClaw } from "./miniclaw/index.js";
+// Local stdio MCP server so Arizen Terminal and Oriana can run CyberWarden scans as tools.
+import { startMcpServer } from "./mcp/server.js";
 import { startWatcher } from "./watch/index.js";
 import type { AlertMode } from "./watch/types.js";
 import { getRuntimeStatus, installRuntime, repairRuntime, uninstallRuntime } from "./runtime/index.js";
@@ -285,7 +291,10 @@ program
   .option("-p, --path <path>", "Path to scan (default: ~/.claude or current dir)")
   // CyberWarden: opt-in web-app checks (SQL injection, XSS, CORS, cookies, webhooks, AI chat and more)
   .option("--web", "Also scan web-app code for common security bugs (CyberWarden)", false)
-  .option("-f, --format <format>", "Output format: terminal, json, markdown, html, dashboard, sarif", "terminal")
+  .option("-f, --format <format>", "Output format: terminal, json, markdown, html, dashboard, sarif, gate", "terminal")
+  // Optional white-label client & agency branding for handover dashboards.
+  .option("--client-name <name>", "Client name shown on branded handover dashboard reports")
+  .option("--agency-name <name>", "Agency or developer name shown on branded handover dashboard reports")
   .option("-o, --output <path>", "Write the primary report output to a file")
   .option("--fix", "Auto-apply safe fixes", false)
   .option("--opus", "Enable Claude Opus multi-agent deep analysis", false)
@@ -450,12 +459,20 @@ program
         renderedReport = renderHtmlReport(report);
         break;
       // CyberWarden: the interactive dashboard (one offline HTML file with every finding, check and fix)
-      case "dashboard":
+      case "dashboard": {
+        const allowBranding = hasProAccess("branded-client-report");
         renderedReport = renderDashboard(report, {
           web: options.web === true,
           version: program.version() ?? "unknown",
           extraRules,
+          clientName: allowBranding ? options.clientName : undefined,
+          agencyName: allowBranding ? options.agencyName : undefined,
         });
+        break;
+      }
+      // CyberWarden: noise-filtered pre-publish security gate JSON for Arizen Orichestra
+      case "gate":
+        renderedReport = renderGateJson(report, targetPath);
         break;
       case "sarif":
         renderedReport = renderSarifReport(report, {
@@ -1424,6 +1441,14 @@ miniclaw
       }
       process.exit(1);
     });
+  });
+
+// Start a local stdio MCP server for Arizen Terminal, Oriana, and other MCP clients.
+program
+  .command("mcp")
+  .description("Start a local stdio MCP server for Arizen Terminal, Oriana, and AI clients")
+  .action(() => {
+    startMcpServer(program.version() ?? "1.7.0");
   });
 
 program.parse();

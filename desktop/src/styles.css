@@ -1,0 +1,837 @@
+/* Color variables for light theme (default when system prefers light). */
+:root {
+  --bg: #f4f5f9;
+  --card: #ffffff;
+  --fg: #141824;
+  --muted: #5a6275;
+  --line: #e1e4ec;
+  --accent: #4f46e5;
+  --accent-fg: #ffffff;
+  --teal: #0f766e;
+  --crit: #b91c1c;
+  --high: #c2410c;
+  --med: #a16207;
+  --med-bg: #fef3c7;
+  --good: #0f766e;
+  --beam: rgba(15, 118, 110, 0.5);
+  --font: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --mono: "JetBrains Mono", Consolas, ui-monospace, monospace;
+}
+
+/* Follow device dark mode unless user explicitly chose Light. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e1118;
+    --card: #161b26;
+    --fg: #e8ebf2;
+    --muted: #9aa3b5;
+    --line: #262d3b;
+    --accent: #818cf8;
+    --accent-fg: #0e1118;
+    --teal: #3fc9b8;
+    --crit: #f87171;
+    --high: #fb923c;
+    --med: #facc15;
+    --med-bg: #352a10;
+    --good: #3fc9b8;
+    --beam: rgba(63, 201, 184, 0.55);
+    color-scheme: dark;
+  }
+}
+
+/* Explicit dark mode override from the System / Dark / Light switch. */
+:root[data-theme="dark"] {
+  --bg: #0e1118;
+  --card: #161b26;
+  --fg: #e8ebf2;
+  --muted: #9aa3b5;
+  --line: #262d3b;
+  --accent: #818cf8;
+  --accent-fg: #0e1118;
+  --teal: #3fc9b8;
+  --crit: #f87171;
+  --high: #fb923c;
+  --med: #facc15;
+  --med-bg: #352a10;
+  --good: #3fc9b8;
+  --beam: rgba(63, 201, 184, 0.55);
+  color-scheme: dark;
+}
+
+/* Reset sizing so padding never breaks narrow layouts. */
+* {
+  box-sizing: border-box;
+}
+
+/* Full-height desktop frame layout. */
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  font: 14px/1.5 var(--font);
+}
+
+/* Main vertical grid: header, scanner controls, optional notice & result bar, expanding dashboard pane. */
+.shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  padding: 14px 18px;
+  gap: 10px;
+}
+
+/* Top bar with brand on left and theme + Settings controls on right. */
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Brand logo and title pair. */
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Shield icon box. */
+.logo {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+}
+
+/* Compact header title and subtitle. */
+h1 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.2;
+}
+
+.subtitle {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* System / Dark / Light pill switcher. */
+.theme-switch {
+  display: inline-flex;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px;
+}
+
+.theme-switch button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: 600 12px var(--font);
+  padding: 5px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.theme-switch button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+/* Full-screen signature scan beam that sweeps smoothly across the entire window once on startup. */
+.fullscreen-scan-beam {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 3px;
+  background: linear-gradient(90deg, transparent, var(--beam), var(--teal), var(--beam), transparent);
+  box-shadow: 0 0 24px 5px var(--beam);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 90;
+  animation: sweep-fullscreen 1.45s cubic-bezier(0.4, 0, 0.2, 1) 0.1s 1 forwards;
+}
+
+@keyframes sweep-fullscreen {
+  0% { transform: translateY(0vh); opacity: 0; }
+  12% { opacity: 1; }
+  88% { opacity: 1; }
+  100% { transform: translateY(100vh); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fullscreen-scan-beam {
+    animation: none;
+    display: none;
+  }
+}
+
+/* Scanner input card — never shrink vertically so buttons are never clipped! */
+.scanner-card {
+  position: relative;
+  flex-shrink: 0;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Folder/file picker label and input row. */
+.field-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.picker-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.picker-controls input {
+  flex: 1 1 260px;
+  min-width: 0;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px var(--mono);
+}
+
+/* Primary and secondary action buttons with snappy press feedback. */
+.btn {
+  border-radius: 9px;
+  padding: 8px 13px;
+  font: 600 13px var(--font);
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn.primary {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.btn.secondary {
+  background: var(--bg);
+  color: var(--fg);
+  border-color: var(--line);
+}
+
+/* Options row for --web, malware scan, and minimum severity dropdown. */
+.options-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.toggle-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+
+.severity-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.severity-field select,
+.setting-row select {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 5px 8px;
+  font: 13px var(--font);
+}
+
+/* Recent folder/file shortcuts row. */
+.recent-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.recent-label {
+  color: var(--muted);
+}
+
+.recent-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.recent-chip {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font: 12px var(--mono);
+  cursor: pointer;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Live scan status text. */
+.status-bar {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.status-bar.error {
+  color: var(--crit);
+  font-weight: 600;
+}
+
+/* Helpful amber notice when a folder has 0 scannable files. */
+.notice-banner {
+  background: var(--med-bg);
+  border: 1px solid var(--med);
+  color: var(--fg);
+  border-radius: 10px;
+  padding: 8px 14px;
+  font-size: 12.5px;
+}
+
+/* Update-available notification bar below the top header. */
+.update-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--card);
+  border: 1px solid var(--accent);
+  border-left: 4px solid var(--accent);
+  border-radius: 11px;
+  padding: 9px 14px;
+}
+
+.update-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
+}
+
+.update-copy span {
+  color: var(--muted);
+}
+
+.update-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Summary ribbon shown once a scan completes. */
+.result-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 14px;
+}
+
+.result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.grade-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.grade-badge {
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  font-size: 24px;
+  font-weight: 700;
+  color: #ffffff;
+  background: var(--good);
+}
+
+.grade-badge.warn {
+  background: var(--med);
+  color: #141824;
+}
+
+.grade-badge.bad {
+  background: var(--crit);
+}
+
+.score-line {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.score-line strong {
+  font-size: 16px;
+  color: var(--fg);
+}
+
+.dot {
+  margin: 0 6px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.chip {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+}
+
+.chip.crit { color: var(--crit); }
+.chip.high { color: var(--high); }
+.chip.med { color: var(--med); }
+.chip.ok { color: var(--good); }
+
+/* Malware & SHA-256 status line below severity chips. */
+.malware-line {
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.malware-line.clean {
+  color: var(--good);
+  font-weight: 600;
+}
+
+.malware-line.threat {
+  color: var(--crit);
+  font-weight: 700;
+}
+
+/* Expanding lower pane holding either the empty state or the full offline dashboard iframe. */
+.report-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.empty-state {
+  margin: auto;
+  text-align: center;
+  max-width: 540px;
+  padding: 24px;
+  color: var(--muted);
+}
+
+.empty-state h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+  color: var(--fg);
+}
+
+.dashboard-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  flex: 1 1 auto;
+}
+
+/* Global Settings modal backdrop and card. */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(8, 10, 16, 0.65);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  z-index: 40;
+}
+
+.modal-card {
+  width: min(560px, 100%);
+  max-height: 90vh;
+  overflow: auto;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.modal-header h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.modal-note {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.settings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.setting-row strong {
+  display: block;
+  font-size: 13px;
+}
+
+.setting-row span {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Utility class to toggle visibility cleanly. */
+.hidden {
+  display: none !important;
+}
+
+/* Mode tabs switching between Project/File Scan and Full System Scan. */
+.mode-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mode-tab {
+  background: var(--card);
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 14px;
+  font: 600 13px var(--font);
+  cursor: pointer;
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+
+.mode-tab.active {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+
+.mode-view {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* Full System Scan header and action buttons. */
+.system-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.system-title {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+
+.system-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Destructive / threat-removal action button. */
+.btn.danger {
+  background: var(--crit);
+  color: #ffffff;
+}
+
+/* Scrollable grid of System Scan result cards. */
+.system-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: auto;
+  flex: 1 1 auto;
+  padding-bottom: 8px;
+}
+
+.sys-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sys-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sys-card h3 {
+  margin: 0;
+  font-size: 14.5px;
+}
+
+.sys-summary {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.sys-summary.clean {
+  color: var(--good);
+  font-weight: 600;
+}
+
+.sys-summary.threat {
+  color: var(--crit);
+  font-weight: 700;
+}
+
+.sys-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sys-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+
+.sys-item.high {
+  border-color: var(--crit);
+}
+
+.sys-item.medium {
+  border-color: var(--med);
+}
+
+.sys-item-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.sys-item-meta strong {
+  font-size: 13px;
+}
+
+.sys-item-meta code {
+  font: 11.5px var(--mono);
+  color: var(--muted);
+  word-break: break-all;
+}
+
+.sys-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.system-bar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.system-export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex: 1 1 260px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.check-row input[type="checkbox"] {
+  margin-top: 3px;
+}
+
+.cache-preview {
+  width: 100%;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.cache-preview summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.cache-preview ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.cache-preview li {
+  font-family: var(--mono);
+  word-break: break-all;
+}
+
+/* Clean collapsible dropdown cards for RAM apps, Cache Cleaner, and Startup Programs. */
+.dropdown-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.dropdown-summary {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 16px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.dropdown-summary::-webkit-details-marker {
+  display: none;
+}
+
+.dropdown-title {
+  font-size: 14.5px;
+  font-weight: 700;
+}
+
+.dropdown-hint {
+  font-size: 12px;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.dropdown-body {
+  padding: 0 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
