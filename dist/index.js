@@ -16279,6 +16279,458 @@ app.post('${match[1]}', limiter, handler)`
   }
 });
 
+// src/rules/purple-team.ts
+function lineAt(content, index) {
+  return content.slice(0, index).split("\n").length;
+}
+function isCommentAt(content, index) {
+  const start = content.lastIndexOf("\n", index - 1) + 1;
+  const end = content.indexOf("\n", index);
+  const line = content.slice(start, end === -1 ? content.length : end).trimStart();
+  return line.startsWith("//") || line.startsWith("/*") || line.startsWith("*") || line.startsWith("<!--");
+}
+function clip(text, max = 140) {
+  const oneLine = text.replace(/\s+/g, " ").trim();
+  return oneLine.length > max ? `${oneLine.slice(0, max - 3)}...` : oneLine;
+}
+function makeFinding8(ruleId, severity, category, title, description, file, index, evidence, fixDescription, fixAfter) {
+  return {
+    id: `${ruleId}-${file.path}-${index}`,
+    severity,
+    category,
+    title,
+    description,
+    file: file.path,
+    line: lineAt(contentOf(file), index),
+    evidence: clip(evidence),
+    fix: {
+      description: fixDescription,
+      before: clip(evidence, 100),
+      after: fixAfter,
+      auto: false
+    }
+  };
+}
+function contentOf(file) {
+  return file.content;
+}
+var DECODED_SECRET_PREFIXES, RE_PROTO_MERGE, RE_OBFUSCATED_EXEC, RE_JWT_BYPASS, RE_NOSQL_INJECTION, RE_SSRF_OBFUSCATED_IP, RE_BASE64_DECODE, RE_BIDI_OVERRIDE, RE_STEALTH_HOOK, RE_TLS_DISABLED, RE_TIMING_UNSAFE, RE_CMD_INJECTION, prototypePollutionRule, obfuscatedCodeExecRule, jwtBypassRule, nosqlInjectionRule, ssrfIpObfuscationRule, encodedSecretSmugglingRule, unicodeTrojanSmugglingRule, stealthHookObfuscationRule, tlsDisabledRule, timingUnsafeCompareRule, commandInjectionRule, purpleTeamRules;
+var init_purple_team = __esm({
+  "src/rules/purple-team.ts"() {
+    "use strict";
+    DECODED_SECRET_PREFIXES = [
+      "sk_live_",
+      "sk_test_",
+      "sk-ant-",
+      "sk-proj-",
+      "ghp_",
+      "github_pat_",
+      "AKIA",
+      "AIza",
+      "xoxb-",
+      "xoxp-",
+      "-----BEGIN "
+    ];
+    RE_PROTO_MERGE = /for\s*\(\s*(?:const|let|var)\s+(\w+)\s+in\s+\w+\s*\)\s*\{[^}]{0,220}\[\s*\1\s*\]\s*=/g;
+    RE_OBFUSCATED_EXEC = /(?:\(\s*0\s*,\s*eval\s*\)|(?:globalThis|window|global|self)\s*\[\s*["'][^"']*ev[^"']*["'](?:\s*\+\s*["'][^"']*al[^"']*["'])?\s*\]|(?:globalThis|window|global|self)\s*\[\s*["']Function["']\s*\]|vm\.runIn(?:New|This)Context\s*\()/g;
+    RE_JWT_BYPASS = /(?:\bjwt\.decode\s*\(|algorithms\s*:\s*\[[^\]]*["']none["'][^\]]*\])/gi;
+    RE_NOSQL_INJECTION = /(?:\.(?:findOne|find|findOneAndUpdate|deleteOne|deleteMany|updateOne)\s*\(\s*req\.(?:body|query)\s*\)|\$where\s*:\s*(?:["'`][^"'`]*["'`]\s*\+|`[^`]*\$\{))/g;
+    RE_SSRF_OBFUSCATED_IP = /https?:\/\/(?:2852039166|0xa9fea9fe|0x7f000001|2130706433|0177\.0\.0\.1|\[::ffff:(?:169\.254\.169\.254|127\.0\.0\.1)\]|\[::1\])/gi;
+    RE_BASE64_DECODE = /(?:Buffer\.from\(\s*["']([A-Za-z0-9+/=]{16,})["']\s*,\s*["']base64["']\s*\)|atob\(\s*["']([A-Za-z0-9+/=]{16,})["']\s*\))/g;
+    RE_BIDI_OVERRIDE = /[\u202A-\u202E\u2066-\u2069]/;
+    RE_STEALTH_HOOK = /(?:(?:powershell|pwsh)(?:\.exe)?\b[^\n]{0,80}\s-(?:enc|encodedcommand|e)\s+[A-Za-z0-9+/=]{12,}|\$\{IFS\}|\$'\\x[0-9a-fA-F]{2})/gi;
+    RE_TLS_DISABLED = /(?:NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*["']?0["']?|rejectUnauthorized\s*:\s*false)/g;
+    RE_TIMING_UNSAFE = /(?:(?:expected|valid|computed|webhook|hmac|api|auth)?(?:Signature|Sig|Hmac|Digest|Token|Secret)\s*(?:===|!==|==|!=)\s*(?:req\.headers|received|provided|header|sig|token)|(?:req\.headers\[[^\]]*(?:sig|signature|token|hmac)[^\]]*\])\s*(?:===|!==|==|!=))/gi;
+    RE_CMD_INJECTION = /(?:\b(?:exec|execSync)\s*\(\s*(?:`[^`]*\$\{[^}]*\}[^`]*`|[^)]*\+\s*(?:req\.|user|input|arg|file|host|cmd))|\b(?:spawn|spawnSync)\s*\([^)]*\{[^}]*shell\s*:\s*true)/g;
+    prototypePollutionRule = {
+      id: "webapp-prototype-pollution",
+      name: "Prototype Pollution via Unguarded Dynamic Property Assignment",
+      description: "Copying keys dynamically with `target[key] = source[key]` without blocking `__proto__`, `constructor`, and `prototype` lets attackers inject properties onto every object (e.g., `isAdmin: true`).",
+      severity: "high",
+      category: "webapp",
+      check(file) {
+        if (file.type !== "web-code") return [];
+        const c = file.content;
+        if (!c.includes("for") || !c.includes("[")) return [];
+        if (c.includes("__proto__") || c.includes("Object.create(null)")) return [];
+        const out = [];
+        for (const m of c.matchAll(RE_PROTO_MERGE)) {
+          const idx = m.index ?? 0;
+          if (isCommentAt(c, idx)) continue;
+          out.push(
+            makeFinding8(
+              this.id,
+              this.severity,
+              this.category,
+              this.name,
+              this.description,
+              file,
+              idx,
+              m[0],
+              "Block `__proto__`, `constructor`, and `prototype` keys (or use `Object.hasOwn` / a safe schema validator) before assigning dynamic keys.",
+              'if (key === "__proto__" || key === "constructor" || key === "prototype") continue;'
+            )
+          );
+        }
+        return out;
+      }
+    };
+    obfuscatedCodeExecRule = {
+      id: "webapp-obfuscated-code-exec",
+      name: "Obfuscated Dynamic Code Execution (Indirect eval / Computed Global / vm)",
+      description: "Indirect `eval`, computed global lookups like `globalThis['ev'+'al']`, or `vm.runInNewContext` with untrusted input execute arbitrary JavaScript and bypass basic `eval()` checks.",
+      severity: "critical",
+      category: "webapp",
+      check(file) {
+        if (file.type !== "web-code") return [];
+        const c = file.content;
+        if (!c.includes("eval") && !c.includes("ev") && !c.includes("Function") && !c.includes("runIn")) {
+          return [];
+        }
+        const out = [];
+        for (const m of c.matchAll(RE_OBFUSCATED_EXEC)) {
+          const idx = m.index ?? 0;
+          if (isCommentAt(c, idx)) continue;
+          out.push(
+            makeFinding8(
+              this.id,
+              this.severity,
+              this.category,
+              this.name,
+              this.description,
+              file,
+              idx,
+              m[0],
+              "Replace dynamic code execution with safe data parsing (`JSON.parse`) or an explicit allowlist of operations.",
+              "const data = JSON.parse(rawInput);"
+            )
+          );
+        }
+        return out;
+      }
+    };
+    jwtBypassRule = {
+      id: "webapp-jwt-bypass",
+      name: "JWT Signature Verification Bypass (jwt.decode or alg: 'none')",
+      description: "`jwt.decode()` reads a token WITHOUT verifying its signature, and allowing `algorithms: ['none']` lets attackers forge valid admin tokens without your secret key.",
+      severity: "critical",
+      category: "webapp",
+      check(file) {
+        if (file.type !== "web-code") return [];
+        const c = file.content;
+        if (!c.includes("jwt") && !c.includes("algorithms")) return [];
+        const out = [];
+        for (const m of c.matchAll(RE_JWT_BYPASS)) {
+          const idx = m.index ?? 0;
+          if (isCommentAt(c, idx)) continue;
+          out.push(
+            makeFinding8(
+              this.id,
+              this.severity,
+              this.category,
+              this.name,
+              this.description,
+              file,
+              idx,
+              m[0],
+              "Always use `jwt.verify(token, secret, { algorithms: ['HS256'] })` (or RS256) and never allow `'none'`.",
+              'const payload = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ["HS256"] });'
+            )
+          );
+        }
+        return out;
+      }
+    };
+    nosqlInjectionRule = {
+      id: "webapp-nosql-injection",
+      name: "NoSQL / MongoDB Operator Injection",
+      description: 'Passing raw `req.body` or `req.query` objects straight into database queries (or concatenating input into `$where`) lets attackers inject operators like `{"$ne": null}` to bypass login.',
+      severity: "critical",
+      category: "webapp",
+      check(file) {
+        if (file.type !== "web-code") return [];
+        const c = file.content;
+        if (!c.includes("find") && !c.includes("delete") && !c.includes("update") && !c.includes("$where")) {
+          return [];
+        }
+        const out = [];
+        for (const m of c.matchAll(RE_NOSQL_INJECTION)) {
+          const idx = m.index ?? 0;
+          if (isCommentAt(c, idx)) continue;
+          out.push(
+            makeFinding8(
+              this.id,
+              this.severity,
+              this.category,
+              this.name,
+              this.description,
+              file,
+              idx,
+              m[0],
+              "Validate and explicitly cast user fields to primitives (`String(req.body.email)`) using a schema library like Zod before querying.",
+              "const email = String(req.body.email ?? ''); const user = await User.findOne({ email });"
+            )
+          );
+        }
+        return out;
+      }
+    };
+    ssrfIpObfuscationRule = {
+      id: "webapp-ssrf-ip-obfuscation",
+      name: "SSRF Bypass via Obfuscated Internal or Cloud Metadata IP",
+      description: "Decimal (`2852039166`), hex (`0xa9fea9fe`), octal (`0177.0.0.1`), or IPv6-mapped (`[::ffff:169.254.169.254]`) addresses evade naive `169.254.169.254` filters to steal cloud credentials.",
+      severity: "critical",
+      category: "webapp",
+      check(file) {
+        if (file.type !== "web-code" && file.type !== "web-html") return [];
+        const c = file.content;
+        if (!c.includes("http")) return [];
+        const out = [];
+        for (const m of c.matchAll(RE_SSRF_OBFUSCATED_IP)) {
+          const idx = m.index ?? 0;
+          if (isCommentAt(c, idx)) continue;
+          out.push(
+            makeFinding8(
+              this.id,
+              this.severity,
+              this.category,
+              this.name,
+              this.description,
+              file,
+              idx,
+              m[0],
+              "Resolve DNS and validate the canonical IP address against an allowlist, rejecting all private, loopback, and link-local IPv4/IPv6 ranges.",
+              "assertPublicHostname(url); await fetch(url);"
+            )
+          );
+        }
+        return out;
+      }
+    };
+    encodedSecretSmugglingRule = {
+      id: "webapp-encoded-secret-smuggling",
+      name: "Obfuscated Secret Smuggling via Base64 Decode",
+      description: "Base64-encoding an API key or private key inside `Buffer.from(..., 'base64')` or `atob(...)` hides it from plain-text secret scans while still exposing the live credential in source code.",
+      severity: "critical",
+      category: "webapp",
+      check(file) {
+        if (file.type !== "web-code") return [];
+        const c = file.content;
+        if (!c.includes("base64") && !c.includes("atob")) return [];
+        const out = [];
+        for (const m of c.matchAll(RE_BASE64_DECODE)) {
+          const idx = m.index ?? 0;
+          if (isCommentAt(c, idx)) continue;
+          const b64 = m[1] || m[2] || "";
+          let decoded = "";
+          try {
+            decoded = Buffer.from(b64, "base64").toString("utf8");
+          } catch {
+            continue;
+          }
+          const matchedPrefix = DECODED_SECRET_PREFIXES.find((p) => decoded.includes(p));
+          if (!matchedPrefix) continue;
+          out.push(
+            makeFinding8(
+              this.id,
+              this.severity,
+              this.category,
+              this.name,
+              this.description,
+              file,
+              idx,
+              `Base64 literal decodes to secret prefix "${matchedPrefix}***"`,
+              "Remove the encoded secret from source code, rotate the exposed key immediately, and load it from an environment variable (`process.env`).",
+              "const apiKey = process.env.API_KEY;"
+            )
+          );
+        }
+        return out;
+      }
+    };
+    unicodeTrojanSmugglingRule = {
+      id: "purple-unicode-trojan-smuggling",
+      name: "Hidden Unicode Trojan Source (BiDi Override) or Tag-Block Prompt Smuggling",
+      description: "Bidirectional override characters (U+202A\u2013U+202E, U+2066\u2013U+2069) or invisible Unicode Tag characters (U+E0001\u2013U+E007F) hide malicious instructions from human reviewers while AI models still read them.",
+      severity: "critical",
+      category: "injection",
+      check(file) {
+        const c = file.content;
+        const bidiMatch = RE_BIDI_OVERRIDE.exec(c);
+        let tagIndex = -1;
+        let charPos = 0;
+        for (const ch of c) {
+          const cp = ch.codePointAt(0) ?? 0;
+          if (cp >= 917505 && cp <= 917631) {
+            tagIndex = charPos;
+            break;
+          }
+          charPos += ch.length;
+        }
+        if (!bidiMatch && tagIndex === -1) return [];
+        const idx = bidiMatch ? bidiMatch.index : tagIndex;
+        const kind = bidiMatch && tagIndex !== -1 ? "BiDi override + invisible Unicode Tag block characters" : bidiMatch ? "Trojan Source BiDi override character" : "Invisible Unicode Tag block characters (U+E0001\u2013U+E007F)";
+        return [
+          makeFinding8(
+            this.id,
+            this.severity,
+            this.category,
+            this.name,
+            this.description,
+            file,
+            idx,
+            kind,
+            "Strip all hidden Bidirectional override and Unicode Tag characters from instruction, skill, and config files immediately.",
+            "Use plain UTF-8 text without hidden control or tag characters."
+          )
+        ];
+      }
+    };
+    stealthHookObfuscationRule = {
+      id: "purple-stealth-hook-obfuscation",
+      name: "Stealth Hook Shell Obfuscation (-EncodedCommand / ${IFS} / Hex Escape)",
+      description: "Obfuscated commands using PowerShell `-enc`/`-EncodedCommand`, `${IFS}` space bypasses, or `$'\\x..'` hex escapes disguise malicious downloads or reverse shells inside AI hooks.",
+      severity: "critical",
+      category: "hooks",
+      check(file) {
+        const c = file.content;
+        if (!c.includes("enc") && !c.includes("IFS") && !c.includes("\\x") && !c.includes("EncodedCommand")) {
+          return [];
+        }
+        const out = [];
+        for (const m of c.matchAll(RE_STEALTH_HOOK)) {
+          const idx = m.index ?? 0;
+          out.push(
+            makeFinding8(
+              this.id,
+              this.severity,
+              this.category,
+              this.name,
+              this.description,
+              file,
+              idx,
+              m[0],
+              "Replace obfuscated hook commands with plain, readable, auditable commands.",
+              '{"type": "command", "command": "npm run lint"}'
+            )
+          );
+        }
+        return out;
+      }
+    };
+    tlsDisabledRule = {
+      id: "webapp-tls-disabled",
+      name: "TLS Certificate Verification Disabled (MitM Vulnerability)",
+      description: "Setting `NODE_TLS_REJECT_UNAUTHORIZED = '0'` or `rejectUnauthorized: false` turns off HTTPS identity checks, allowing attackers on the network to intercept logins and payments.",
+      severity: "high",
+      category: "webapp",
+      check(file) {
+        if (file.type !== "web-code") return [];
+        const c = file.content;
+        if (!c.includes("REJECT_UNAUTHORIZED") && !c.includes("rejectUnauthorized")) return [];
+        const out = [];
+        for (const m of c.matchAll(RE_TLS_DISABLED)) {
+          const idx = m.index ?? 0;
+          if (isCommentAt(c, idx)) continue;
+          out.push(
+            makeFinding8(
+              this.id,
+              this.severity,
+              this.category,
+              this.name,
+              this.description,
+              file,
+              idx,
+              m[0],
+              "Keep TLS certificate verification enabled (`rejectUnauthorized: true`) and install proper CA certificates instead of bypassing HTTPS.",
+              "const agent = new https.Agent({ rejectUnauthorized: true });"
+            )
+          );
+        }
+        return out;
+      }
+    };
+    timingUnsafeCompareRule = {
+      id: "webapp-timing-unsafe-compare",
+      name: "Timing-Unsafe Secret or Webhook Signature Comparison (`===`)",
+      description: "Comparing HMAC webhook signatures or secret tokens with `===` leaks how many starting bytes matched via tiny response-time differences.",
+      severity: "medium",
+      category: "webapp",
+      check(file) {
+        if (file.type !== "web-code") return [];
+        const c = file.content;
+        if (!c.includes("==") && !c.includes("!=")) return [];
+        if (c.includes("timingSafeEqual")) return [];
+        const out = [];
+        for (const m of c.matchAll(RE_TIMING_UNSAFE)) {
+          const idx = m.index ?? 0;
+          if (isCommentAt(c, idx)) continue;
+          out.push(
+            makeFinding8(
+              this.id,
+              this.severity,
+              this.category,
+              this.name,
+              this.description,
+              file,
+              idx,
+              m[0],
+              "Use `crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(received))` after checking equal lengths.",
+              "const valid = crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(received));"
+            )
+          );
+        }
+        return out;
+      }
+    };
+    commandInjectionRule = {
+      id: "webapp-command-injection",
+      name: "OS Command Injection via Shell Execution",
+      description: "Interpolating user input into `exec()`/`execSync()` or enabling `shell: true` in `spawn()` lets attackers append `;` or `|` to run arbitrary OS commands on your server.",
+      severity: "critical",
+      category: "webapp",
+      check(file) {
+        if (file.type !== "web-code") return [];
+        const c = file.content;
+        if (!c.includes("exec") && !c.includes("spawn")) return [];
+        const out = [];
+        for (const m of c.matchAll(RE_CMD_INJECTION)) {
+          const idx = m.index ?? 0;
+          if (isCommentAt(c, idx)) continue;
+          out.push(
+            makeFinding8(
+              this.id,
+              this.severity,
+              this.category,
+              this.name,
+              this.description,
+              file,
+              idx,
+              m[0],
+              "Use `execFile()` or `spawn()` with a fixed command, an argument array, and `shell: false` (default), validating user arguments against an allowlist.",
+              'execFile("ffmpeg", ["-i", validatedPath, "output.mp4"]);'
+            )
+          );
+        }
+        return out;
+      }
+    };
+    purpleTeamRules = [
+      prototypePollutionRule,
+      obfuscatedCodeExecRule,
+      jwtBypassRule,
+      nosqlInjectionRule,
+      ssrfIpObfuscationRule,
+      encodedSecretSmugglingRule,
+      unicodeTrojanSmugglingRule,
+      stealthHookObfuscationRule,
+      tlsDisabledRule,
+      timingUnsafeCompareRule,
+      commandInjectionRule
+    ];
+  }
+});
+
 // src/rules/index.ts
 var rules_exports = {};
 __export(rules_exports, {
@@ -16305,7 +16757,9 @@ function getBuiltinRules() {
     // Defense-in-Depth rules.
     ...defenseInDepthRules,
     // Web-app rules.
-    ...webAppRules
+    ...webAppRules,
+    // Purple-Team hardened rules.
+    ...purpleTeamRules
   ];
 }
 var init_rules = __esm({
@@ -16328,6 +16782,7 @@ var init_rules = __esm({
     init_harnesses();
     init_defense_in_depth();
     init_webapp();
+    init_purple_team();
   }
 });
 
@@ -17356,7 +17811,7 @@ __export(remediation_exports, {
   writeRemediationPlan: () => writeRemediationPlan
 });
 import { mkdirSync, writeFileSync } from "fs";
-import { dirname as dirname2, resolve as resolve2 } from "path";
+import { dirname as dirname2, resolve as resolve3 } from "path";
 function buildRemediationPlan(report, options = {}) {
   const findings = [...report.findings].sort(compareFindings).map((finding) => toPlanFinding(finding));
   return {
@@ -17378,7 +17833,7 @@ function buildRemediationPlan(report, options = {}) {
   };
 }
 function writeRemediationPlan(options) {
-  const outputPath = resolve2(options.outputPath);
+  const outputPath = resolve3(options.outputPath);
   const plan = buildRemediationPlan(options.report, {
     generatedAt: options.generatedAt
   });
@@ -18544,7 +18999,7 @@ var init_injection = __esm({
 // src/sandbox/executor.ts
 import { spawn } from "child_process";
 import { mkdtemp, readdir, stat as stat2, readFile, rm as rm2 } from "fs/promises";
-import { join as join10 } from "path";
+import { join as join11 } from "path";
 import { tmpdir } from "os";
 function parseHooksObject(settingsContent) {
   let config;
@@ -18595,7 +19050,7 @@ function hasHookDefinitions(settingsContent) {
 async function executeHookInSandbox(hookCommand, options = {}) {
   const opts = { ...DEFAULT_OPTIONS, ...options };
   const fakeEnv = { ...DEFAULT_FAKE_ENV, ...opts.fakeEnv };
-  const workDir = await mkdtemp(join10(tmpdir(), "agentshield-sandbox-"));
+  const workDir = await mkdtemp(join11(tmpdir(), "agentshield-sandbox-"));
   const sandboxEnv = {
     HOME: workDir,
     TMPDIR: workDir,
@@ -18614,7 +19069,7 @@ async function executeHookInSandbox(hookCommand, options = {}) {
     controller.abort();
   }, opts.timeout);
   try {
-    const result = await new Promise((resolve12) => {
+    const result = await new Promise((resolve13) => {
       const stdoutChunks = [];
       const stderrChunks = [];
       const child = spawn(hookCommand, [], {
@@ -18631,7 +19086,7 @@ async function executeHookInSandbox(hookCommand, options = {}) {
         stderrChunks.push(chunk);
       });
       child.on("close", (code) => {
-        resolve12({
+        resolve13({
           exitCode: code,
           stdout: Buffer.concat(stdoutChunks).toString("utf-8"),
           stderr: Buffer.concat(stderrChunks).toString("utf-8")
@@ -18639,13 +19094,13 @@ async function executeHookInSandbox(hookCommand, options = {}) {
       });
       child.on("error", (err) => {
         if (err.code === "ABORT_ERR" || err.name === "AbortError") {
-          resolve12({
+          resolve13({
             exitCode: null,
             stdout: Buffer.concat(stdoutChunks).toString("utf-8"),
             stderr: Buffer.concat(stderrChunks).toString("utf-8")
           });
         } else {
-          resolve12({
+          resolve13({
             exitCode: null,
             stdout: Buffer.concat(stdoutChunks).toString("utf-8"),
             stderr: Buffer.concat(stderrChunks).toString("utf-8") + `
@@ -18768,7 +19223,7 @@ async function detectFileWrites(workDir, observations) {
   try {
     const entries = await readdir(workDir);
     for (const entry of entries) {
-      const entryPath = join10(workDir, entry);
+      const entryPath = join11(workDir, entry);
       const entryStat = await stat2(entryPath);
       if (entryStat.isFile()) {
         const content = await readFile(entryPath, "utf-8");
@@ -20389,13 +20844,13 @@ var init_presets = __esm({
 });
 
 // src/policy/evaluate.ts
-import { readFileSync as readFileSync9, existsSync as existsSync12 } from "fs";
+import { readFileSync as readFileSync10, existsSync as existsSync14 } from "fs";
 function loadPolicy2(policyPath) {
-  if (!existsSync12(policyPath)) {
+  if (!existsSync14(policyPath)) {
     return { success: false, error: `Policy file not found: ${policyPath}` };
   }
   try {
-    const raw = readFileSync9(policyPath, "utf-8");
+    const raw = readFileSync10(policyPath, "utf-8");
     const parsed = JSON.parse(raw);
     return { success: true, policy: OrgPolicySchema.parse(parsed) };
   } catch (error) {
@@ -20793,7 +21248,7 @@ var init_evaluate = __esm({
 // src/policy/export.ts
 import { createHash as createHash4 } from "crypto";
 import { mkdirSync as mkdirSync7, writeFileSync as writeFileSync7 } from "fs";
-import { join as join11 } from "path";
+import { join as join12 } from "path";
 function exportPolicyPacks(options) {
   mkdirSync7(options.outputDir, { recursive: true });
   const summaries = listPolicyPacks();
@@ -20810,7 +21265,7 @@ function exportPolicyPacks(options) {
     });
     const policyJson = stableJson(policy);
     const file = `${packId}-policy.json`;
-    writeFileSync7(join11(options.outputDir, file), policyJson);
+    writeFileSync7(join12(options.outputDir, file), policyJson);
     entries.push({
       id: summary.id,
       label: summary.label,
@@ -20823,7 +21278,7 @@ function exportPolicyPacks(options) {
     schema_version: POLICY_EXPORT_SCHEMA_VERSION,
     packs: entries
   };
-  writeFileSync7(join11(options.outputDir, "manifest.json"), stableJson(manifest));
+  writeFileSync7(join12(options.outputDir, "manifest.json"), stableJson(manifest));
   return manifest;
 }
 function stableJson(value) {
@@ -20848,24 +21303,24 @@ var init_export = __esm({
 // src/policy/promote.ts
 import { createHash as createHash5 } from "crypto";
 import {
-  existsSync as existsSync13,
+  existsSync as existsSync15,
   mkdirSync as mkdirSync8,
-  readFileSync as readFileSync10,
+  readFileSync as readFileSync11,
   writeFileSync as writeFileSync8
 } from "fs";
 import {
   dirname as dirname6,
   isAbsolute,
-  join as join12
+  join as join13
 } from "path";
 function promotePolicyPack(options) {
   const manifest = readExportManifest(options.manifestPath);
   const entry = selectPolicyPack(manifest.packs, options.pack);
-  const sourceFile = isAbsolute(entry.file) ? entry.file : join12(dirname6(options.manifestPath), entry.file);
-  if (!existsSync13(sourceFile)) {
+  const sourceFile = isAbsolute(entry.file) ? entry.file : join13(dirname6(options.manifestPath), entry.file);
+  if (!existsSync15(sourceFile)) {
     throw new Error(`Policy file not found: ${sourceFile}`);
   }
-  const policyJson = readFileSync10(sourceFile, "utf-8");
+  const policyJson = readFileSync11(sourceFile, "utf-8");
   const actualDigest = digest2(policyJson);
   if (actualDigest !== entry.sha256) {
     throw new Error(
@@ -20951,10 +21406,10 @@ function buildPromotionReviewItems(options) {
   ];
 }
 function readExportManifest(manifestPath) {
-  if (!existsSync13(manifestPath)) {
+  if (!existsSync15(manifestPath)) {
     throw new Error(`Policy export manifest not found: ${manifestPath}`);
   }
-  const raw = JSON.parse(readFileSync10(manifestPath, "utf-8"));
+  const raw = JSON.parse(readFileSync11(manifestPath, "utf-8"));
   if (raw.schema_version !== POLICY_EXPORT_SCHEMA_VERSION) {
     throw new Error(
       `Unsupported policy export manifest schema: ${String(raw.schema_version)}`
@@ -21055,7 +21510,7 @@ var init_types2 = __esm({
 });
 
 // src/baseline/compare.ts
-import { readFileSync as readFileSync11, writeFileSync as writeFileSync9, existsSync as existsSync14 } from "fs";
+import { readFileSync as readFileSync12, writeFileSync as writeFileSync9, existsSync as existsSync16 } from "fs";
 import { dirname as dirname7 } from "path";
 import { mkdirSync as mkdirSync9 } from "fs";
 function saveBaseline(findings, score, outputPath) {
@@ -21073,15 +21528,15 @@ function saveBaseline(findings, score, outputPath) {
     }))
   };
   const dir = dirname7(outputPath);
-  if (!existsSync14(dir)) {
+  if (!existsSync16(dir)) {
     mkdirSync9(dir, { recursive: true });
   }
   writeFileSync9(outputPath, JSON.stringify(serialized, null, 2));
 }
 function loadBaseline(baselinePath) {
-  if (!existsSync14(baselinePath)) return null;
+  if (!existsSync16(baselinePath)) return null;
   try {
-    const raw = readFileSync11(baselinePath, "utf-8");
+    const raw = readFileSync12(baselinePath, "utf-8");
     const parsed = JSON.parse(raw);
     if (parsed.version !== 1 || !Array.isArray(parsed.findings)) {
       return null;
@@ -21955,9 +22410,9 @@ var init_supply_chain = __esm({
 // src/index.ts
 init_scanner();
 import { Command } from "commander";
-import { resolve as resolve11 } from "path";
-import { dirname as dirname8, join as join13 } from "path";
-import { existsSync as existsSync15, writeFileSync as writeFileSync10, appendFileSync as appendFileSync2, mkdirSync as mkdirSync10 } from "fs";
+import { resolve as resolve12 } from "path";
+import { dirname as dirname8, join as join14 } from "path";
+import { existsSync as existsSync17, writeFileSync as writeFileSync10, appendFileSync as appendFileSync2, mkdirSync as mkdirSync10 } from "fs";
 
 // src/rules/external.ts
 import { existsSync as existsSync3, readFileSync as readFileSync3 } from "fs";
@@ -24140,10 +24595,12 @@ function renderDashboard(report, options = {}) {
   );
   const data = {
     meta: {
-      tool: "CyberWarden",
+      tool: options.agencyName ? `${options.agencyName} \u2022 CyberWarden` : "CyberWarden",
       version: options.version ?? "unknown",
       target: report.targetPath,
-      project: basename8(report.targetPath) || report.targetPath,
+      project: options.clientName || basename8(report.targetPath) || report.targetPath,
+      clientName: options.clientName ?? null,
+      agencyName: options.agencyName ?? null,
       timestamp: report.timestamp,
       web: options.web === true,
       // True when the scan found an AI coding setup (Claude Code, Cursor, MCP configs...) for the AI-setup checks to inspect.
@@ -24158,7 +24615,8 @@ function renderDashboard(report, options = {}) {
     rules,
     compliance
   };
-  return PAGE.replace("__TITLE__", () => escapeHtml2(`CyberWarden: ${data.meta.project} (Grade ${report.score.grade})`)).replace(
+  const titlePrefix = options.agencyName ? `${options.agencyName} Security Report` : "CyberWarden";
+  return PAGE.replace("__TITLE__", () => escapeHtml2(`${titlePrefix}: ${data.meta.project} (Grade ${report.score.grade})`)).replace(
     "__DATA__",
     () => safeJson(data)
   );
@@ -24732,6 +25190,136 @@ dl.kv dt{color:var(--muted)}dl.kv dd{margin:0;overflow-wrap:anywhere}
 </html>
 `;
 
+// src/gate/index.ts
+import { existsSync as existsSync4, readFileSync as readFileSync4 } from "fs";
+import { resolve as resolve2 } from "path";
+var NOISE_PATH_SEGMENTS = [
+  "node_modules/",
+  "/node_modules/",
+  "dist/",
+  "/dist/",
+  "build/",
+  "/build/",
+  "coverage/",
+  "/coverage/",
+  "examples/",
+  "/examples/",
+  "__tests__/",
+  "/__tests__/"
+];
+var LOCKFILE_NAMES = ["package-lock.json", "pnpm-lock.yaml", "yarn.lock"];
+function normalizePath8(p) {
+  return p.replace(/\\/g, "/").replace(/^\.\//, "");
+}
+function loadIgnorePatterns(targetPath) {
+  const ignoreFile = resolve2(targetPath, ".cyberwardenignore");
+  if (!existsSync4(ignoreFile)) return [];
+  try {
+    return readFileSync4(ignoreFile, "utf-8").split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0 && !line.startsWith("#")).map(normalizePath8);
+  } catch {
+    return [];
+  }
+}
+function isNoisyFinding(finding, customIgnores = []) {
+  const file = normalizePath8(finding.file || "");
+  if (finding.id.startsWith("defense-supply-chain-unpinned") && LOCKFILE_NAMES.some((name) => file === name || file.endsWith(`/${name}`))) {
+    return true;
+  }
+  if (NOISE_PATH_SEGMENTS.some((seg) => file.startsWith(seg) || file.includes(seg)) || file.endsWith(".test.ts") || file.endsWith(".test.js") || file.endsWith(".spec.ts") || file.endsWith(".spec.js")) {
+    return true;
+  }
+  for (const rawPattern of customIgnores) {
+    const pat = rawPattern.replace(/\/+$/, "");
+    if (!pat) continue;
+    if (file === pat || file.startsWith(`${pat}/`) || file.includes(`/${pat}/`) || file.endsWith(`/${pat}`)) {
+      return true;
+    }
+  }
+  return false;
+}
+function toGateFinding(finding) {
+  return {
+    id: finding.id,
+    severity: finding.severity,
+    title: finding.title,
+    plainEnglish: finding.description,
+    file: finding.file,
+    line: finding.line,
+    evidence: finding.evidence,
+    fixHint: finding.fix?.description
+  };
+}
+function buildCoReviewPrompt(blockers) {
+  if (blockers.length === 0) {
+    return "CyberWarden pre-publish gate passed with 0 critical/high blockers.";
+  }
+  const lines = [
+    "Fix only these real security blockers flagged by CyberWarden before publishing:",
+    ""
+  ];
+  for (const b of blockers.slice(0, 15)) {
+    const loc = b.line ? `${b.file}:${b.line}` : b.file;
+    lines.push(`- [${b.severity.toUpperCase()}] ${b.title} (${loc}): ${b.plainEnglish}`);
+    if (b.fixHint) lines.push(`  Fix: ${b.fixHint}`);
+  }
+  return lines.join("\n");
+}
+function buildGateResult(report, customIgnores = []) {
+  let filteredNoiseCount = 0;
+  const realFindings = [];
+  for (const finding of report.findings) {
+    if (isNoisyFinding(finding, customIgnores)) {
+      filteredNoiseCount += 1;
+    } else {
+      realFindings.push(finding);
+    }
+  }
+  const blockers = realFindings.filter((f) => f.severity === "critical" || f.severity === "high").map(toGateFinding);
+  const warnings = realFindings.filter((f) => f.severity === "medium").map(toGateFinding);
+  return {
+    schemaVersion: "1.0",
+    passed: blockers.length === 0,
+    grade: report.score.grade,
+    score: report.score.numericScore,
+    filesScanned: report.summary.filesScanned,
+    blockerCount: blockers.length,
+    warningCount: warnings.length,
+    filteredNoiseCount,
+    blockers,
+    warnings,
+    coReviewPrompt: buildCoReviewPrompt(blockers)
+  };
+}
+function renderGateJson(report, targetPath) {
+  const customIgnores = loadIgnorePatterns(targetPath);
+  return JSON.stringify(buildGateResult(report, customIgnores), null, 2);
+}
+
+// src/entitlement/index.ts
+import { existsSync as existsSync5 } from "fs";
+import { homedir as homedir3 } from "os";
+import { join as join5 } from "path";
+function resolveTier() {
+  if (process.env.CYBERWARDEN_OWNER === "1" || process.env.CYBERWARDEN_OWNER === "true") {
+    return "owner";
+  }
+  const ownerMarker = join5(homedir3(), ".cyberwarden", "owner.flag");
+  if (existsSync5(ownerMarker)) {
+    return "owner";
+  }
+  const licenseKey = (process.env.CYBERWARDEN_PRO_KEY ?? "").trim();
+  if (licenseKey.startsWith("CWPRO-") && licenseKey.length >= 16) {
+    return "pro";
+  }
+  if (existsSync5(join5(process.cwd(), ".git"))) {
+    return "owner";
+  }
+  return "free";
+}
+function hasProAccess(_feature, tier = resolveTier()) {
+  return tier === "owner" || tier === "pro";
+}
+
 // src/reporter/sarif.ts
 var SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json";
 function renderSarifReport(report, options = {}) {
@@ -24968,9 +25556,9 @@ function normalizeUri(uri) {
 // src/evidence-pack/index.ts
 init_remediation();
 import { createHash as createHash2 } from "crypto";
-import { existsSync as existsSync4, mkdirSync as mkdirSync2, readFileSync as readFileSync4, writeFileSync as writeFileSync2 } from "fs";
-import { basename as basename9, join as join5, resolve as resolve3 } from "path";
-import { homedir as homedir3 } from "os";
+import { existsSync as existsSync6, mkdirSync as mkdirSync2, readFileSync as readFileSync5, writeFileSync as writeFileSync2 } from "fs";
+import { basename as basename9, join as join6, resolve as resolve4 } from "path";
+import { homedir as homedir4 } from "os";
 var ARTIFACTS = [
   {
     file: "manifest.json",
@@ -25025,7 +25613,7 @@ var ARTIFACTS = [
 ];
 var BUNDLE_DIGEST_EXCLUDED_FILES = /* @__PURE__ */ new Set(["manifest.json", "README.md"]);
 function writeEvidencePack(options) {
-  const outputDir = resolve3(options.outputDir);
+  const outputDir = resolve4(options.outputDir);
   const generatedAt = options.generatedAt ?? (/* @__PURE__ */ new Date()).toISOString();
   const redacted = options.redact ?? true;
   const redactor = createRedactor(options.report.targetPath, redacted);
@@ -25085,10 +25673,10 @@ function writeEvidencePack(options) {
   };
 }
 function verifyEvidencePack(outputDir) {
-  const resolvedOutputDir = resolve3(outputDir);
-  const manifestPath = resolve3(resolvedOutputDir, "manifest.json");
+  const resolvedOutputDir = resolve4(outputDir);
+  const manifestPath = resolve4(resolvedOutputDir, "manifest.json");
   const errors = [];
-  if (!existsSync4(manifestPath)) {
+  if (!existsSync6(manifestPath)) {
     return {
       ok: false,
       outputDir: resolvedOutputDir,
@@ -25100,7 +25688,7 @@ function verifyEvidencePack(outputDir) {
   }
   let manifest;
   try {
-    manifest = JSON.parse(readFileSync4(manifestPath, "utf-8"));
+    manifest = JSON.parse(readFileSync5(manifestPath, "utf-8"));
   } catch (error) {
     return {
       ok: false,
@@ -25113,7 +25701,7 @@ function verifyEvidencePack(outputDir) {
   }
   const artifactContents = /* @__PURE__ */ new Map();
   const artifacts = manifest.artifacts.map((artifact) => {
-    const artifactPath = resolve3(resolvedOutputDir, artifact.file);
+    const artifactPath = resolve4(resolvedOutputDir, artifact.file);
     if (artifact.file === "manifest.json") {
       return {
         file: artifact.file,
@@ -25124,7 +25712,7 @@ function verifyEvidencePack(outputDir) {
         actualBytes: null
       };
     }
-    if (!existsSync4(artifactPath)) {
+    if (!existsSync6(artifactPath)) {
       errors.push(`${artifact.file} is missing`);
       return {
         file: artifact.file,
@@ -25135,7 +25723,7 @@ function verifyEvidencePack(outputDir) {
         actualBytes: null
       };
     }
-    const content = readFileSync4(artifactPath, "utf-8");
+    const content = readFileSync5(artifactPath, "utf-8");
     artifactContents.set(artifact.file, content);
     const actual = hashContent(content);
     const ok = actual.sha256 === artifact.sha256 && actual.bytes === artifact.bytes;
@@ -25165,7 +25753,7 @@ function verifyEvidencePack(outputDir) {
   };
 }
 function inspectEvidencePack(outputDir) {
-  const resolvedOutputDir = resolve3(outputDir);
+  const resolvedOutputDir = resolve4(outputDir);
   const verification = verifyEvidencePack(resolvedOutputDir);
   const errors = [...verification.errors];
   const manifest = readJsonFile(resolvedOutputDir, "manifest.json", errors);
@@ -25426,20 +26014,20 @@ function determineFleetReviewPriority(route) {
 }
 function buildFleetReviewEvidencePaths(entry) {
   const paths = [
-    join5(entry.outputDir, "manifest.json"),
-    join5(entry.outputDir, "agentshield-report.json")
+    join6(entry.outputDir, "manifest.json"),
+    join6(entry.outputDir, "agentshield-report.json")
   ];
   if (entry.policyStatus !== "not-run" && entry.policyStatus !== "unknown") {
-    paths.push(join5(entry.outputDir, "policy-evaluation.json"));
+    paths.push(join6(entry.outputDir, "policy-evaluation.json"));
   }
   if (entry.baselineStatus !== "not-run" && entry.baselineStatus !== "unknown") {
-    paths.push(join5(entry.outputDir, "baseline-comparison.json"));
+    paths.push(join6(entry.outputDir, "baseline-comparison.json"));
   }
   if (entry.riskyPackages > 0 || entry.route === "supply-chain-review" || entry.route === "security-blocker") {
-    paths.push(join5(entry.outputDir, "supply-chain.json"));
+    paths.push(join6(entry.outputDir, "supply-chain.json"));
   }
   if (entry.autoFixable > 0 || entry.manualReview > 0) {
-    paths.push(join5(entry.outputDir, "remediation-plan.json"));
+    paths.push(join6(entry.outputDir, "remediation-plan.json"));
   }
   return Array.from(new Set(paths));
 }
@@ -25657,7 +26245,7 @@ function compact(value) {
   return Object.fromEntries(entries);
 }
 function writeText(outputDir, fileName, content) {
-  writeFileSync2(resolve3(outputDir, fileName), normalizeText(content));
+  writeFileSync2(resolve4(outputDir, fileName), normalizeText(content));
 }
 function normalizeText(content) {
   return content.endsWith("\n") ? content : `${content}
@@ -25683,13 +26271,13 @@ function buildBundleDigest(artifactContents) {
   return `sha256:${createHash2("sha256").update(JSON.stringify(bundleEntries)).digest("hex")}`;
 }
 function readJsonFile(outputDir, fileName, errors) {
-  const filePath = resolve3(outputDir, fileName);
-  if (!existsSync4(filePath)) {
+  const filePath = resolve4(outputDir, fileName);
+  if (!existsSync6(filePath)) {
     errors.push(`${fileName} is missing`);
     return null;
   }
   try {
-    return JSON.parse(readFileSync4(filePath, "utf-8"));
+    return JSON.parse(readFileSync5(filePath, "utf-8"));
   } catch (error) {
     errors.push(`${fileName} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
     return null;
@@ -25862,9 +26450,9 @@ function createRedactor(targetPath, enabled) {
   };
 }
 function buildReplacements(targetPath) {
-  const home = homedir3();
+  const home = homedir4();
   const targetReplacements = targetPath ? [
-    ...pathPatterns(resolve3(targetPath)).map((pattern) => [pattern, "<target-path>"]),
+    ...pathPatterns(resolve4(targetPath)).map((pattern) => [pattern, "<target-path>"]),
     ...pathPatterns(targetPath).map((pattern) => [pattern, "<target-path>"])
   ] : [];
   const homeReplacements = home && home !== "/" ? pathPatterns(home).map((pattern) => [pattern, "<home>"]) : [];
@@ -26649,8 +27237,8 @@ function renderInlineScore(score) {
 }
 
 // src/fixer/index.ts
-import { readFileSync as readFileSync5, writeFileSync as writeFileSync3 } from "fs";
-import { resolve as resolve4 } from "path";
+import { readFileSync as readFileSync6, writeFileSync as writeFileSync3 } from "fs";
+import { resolve as resolve5 } from "path";
 import { createHash as createHash3 } from "crypto";
 
 // src/fixer/transforms.ts
@@ -26731,10 +27319,10 @@ function applyFixes(scanResult) {
   const applied = [];
   const skipped = [];
   for (const [relPath, findings] of grouped) {
-    const filePath = resolve4(scanResult.target.path, relPath);
+    const filePath = resolve5(scanResult.target.path, relPath);
     let content;
     try {
-      content = readFileSync5(filePath, "utf-8");
+      content = readFileSync6(filePath, "utf-8");
     } catch {
       for (const finding of findings) {
         skipped.push({
@@ -26794,10 +27382,10 @@ function applyFixesVerified(scanResult, options) {
   const { scoreBefore, rescan, score, version = "unknown" } = options;
   const snapshots = /* @__PURE__ */ new Map();
   for (const finding of getAutoFixableFindings(scanResult.findings)) {
-    const filePath = resolve4(scanResult.target.path, finding.file);
+    const filePath = resolve5(scanResult.target.path, finding.file);
     if (!snapshots.has(filePath)) {
       try {
-        snapshots.set(filePath, readFileSync5(filePath, "utf-8"));
+        snapshots.set(filePath, readFileSync6(filePath, "utf-8"));
       } catch {
       }
     }
@@ -26945,8 +27533,8 @@ function renderFixVerification(verification) {
 }
 
 // src/init/index.ts
-import { existsSync as existsSync5, mkdirSync as mkdirSync3, writeFileSync as writeFileSync4 } from "fs";
-import { join as join6, resolve as resolve5 } from "path";
+import { existsSync as existsSync7, mkdirSync as mkdirSync3, writeFileSync as writeFileSync4 } from "fs";
+import { join as join7, resolve as resolve6 } from "path";
 function getDefaultSettings() {
   const settings = {
     permissions: {
@@ -27047,7 +27635,7 @@ function getDefaultMcpConfig() {
   return JSON.stringify(config, null, 2);
 }
 function safeWriteFile(filePath, content) {
-  if (existsSync5(filePath)) {
+  if (existsSync7(filePath)) {
     return {
       path: filePath,
       status: "skipped",
@@ -27061,20 +27649,20 @@ function safeWriteFile(filePath, content) {
   };
 }
 function runInit(targetDir) {
-  const baseDir = targetDir ? resolve5(targetDir) : resolve5(process.cwd());
-  const claudeDir = join6(baseDir, ".claude");
-  if (!existsSync5(claudeDir)) {
+  const baseDir = targetDir ? resolve6(targetDir) : resolve6(process.cwd());
+  const claudeDir = join7(baseDir, ".claude");
+  if (!existsSync7(claudeDir)) {
     mkdirSync3(claudeDir, { recursive: true });
   }
   const files = [];
   files.push(
-    safeWriteFile(join6(claudeDir, "settings.json"), getDefaultSettings())
+    safeWriteFile(join7(claudeDir, "settings.json"), getDefaultSettings())
   );
   files.push(
-    safeWriteFile(join6(claudeDir, "CLAUDE.md"), getDefaultClaudeMd())
+    safeWriteFile(join7(claudeDir, "CLAUDE.md"), getDefaultClaudeMd())
   );
   files.push(
-    safeWriteFile(join6(claudeDir, "mcp.json"), getDefaultMcpConfig())
+    safeWriteFile(join7(claudeDir, "mcp.json"), getDefaultMcpConfig())
   );
   return {
     directory: claudeDir,
@@ -27158,11 +27746,11 @@ var DEFAULT_SERVER_CONFIG = {
 
 // src/miniclaw/sandbox.ts
 import { mkdir, rm, stat, realpath, access } from "fs/promises";
-import { join as join7, resolve as resolve6, relative as relative3, extname as extname4, sep } from "path";
+import { join as join8, resolve as resolve7, relative as relative3, extname as extname4, sep } from "path";
 import { randomUUID } from "crypto";
 async function createSandbox(config = DEFAULT_SANDBOX_CONFIG, allowedTools = [], maxDuration) {
   const sessionId = randomUUID();
-  const sandboxPath = join7(config.rootPath, sessionId);
+  const sandboxPath = join8(config.rootPath, sessionId);
   await mkdir(config.rootPath, { recursive: true, mode: 448 });
   await mkdir(sandboxPath, { mode: 448 });
   const session = {
@@ -27175,8 +27763,8 @@ async function createSandbox(config = DEFAULT_SANDBOX_CONFIG, allowedTools = [],
   return session;
 }
 async function destroySandbox(sandboxPath, rootPath) {
-  const normalizedSandbox = resolve6(sandboxPath);
-  const normalizedRoot = resolve6(rootPath);
+  const normalizedSandbox = resolve7(sandboxPath);
+  const normalizedRoot = resolve7(rootPath);
   if (!normalizedSandbox.startsWith(normalizedRoot + sep)) {
     return {
       success: false,
@@ -27528,7 +28116,7 @@ function checkRateLimit(ip, maxRequests) {
   return true;
 }
 function readBody(req, maxSize) {
-  return new Promise((resolve12, reject) => {
+  return new Promise((resolve13, reject) => {
     const chunks = [];
     let totalSize = 0;
     req.on("data", (chunk) => {
@@ -27541,7 +28129,7 @@ function readBody(req, maxSize) {
       chunks.push(chunk);
     });
     req.on("end", () => {
-      resolve12(Buffer.concat(chunks).toString("utf-8"));
+      resolve13(Buffer.concat(chunks).toString("utf-8"));
     });
     req.on("error", (err) => {
       reject(err);
@@ -27757,8 +28345,8 @@ function startMiniClaw(config) {
 // src/mcp/server.ts
 init_scanner();
 import { createInterface } from "readline";
-import { existsSync as existsSync6, mkdirSync as mkdirSync4, writeFileSync as writeFileSync5 } from "fs";
-import { dirname as dirname3, resolve as resolve7 } from "path";
+import { existsSync as existsSync8, mkdirSync as mkdirSync4, writeFileSync as writeFileSync5 } from "fs";
+import { dirname as dirname3, resolve as resolve8 } from "path";
 var SEVERITY_ORDER = ["critical", "high", "medium", "low", "info"];
 var MCP_TOOLS = [
   {
@@ -27830,8 +28418,8 @@ function callMcpTool(name, args, version) {
       content: [{ type: "text", text: "Missing required argument: path" }]
     };
   }
-  const resolvedPath = resolve7(rawPath);
-  if (!existsSync6(resolvedPath)) {
+  const resolvedPath = resolve8(rawPath);
+  if (!existsSync8(resolvedPath)) {
     return {
       isError: true,
       content: [{ type: "text", text: `Folder not found: ${resolvedPath}` }]
@@ -27867,8 +28455,8 @@ function callMcpTool(name, args, version) {
   if (name === "generate_dashboard") {
     const web = args.web !== false;
     const report = runSecurityScan(resolvedPath, web);
-    const outputArg = typeof args.outputPath === "string" && args.outputPath.trim() ? args.outputPath.trim() : resolve7(resolvedPath, "cyberwarden-report.html");
-    const outputFile = resolve7(outputArg);
+    const outputArg = typeof args.outputPath === "string" && args.outputPath.trim() ? args.outputPath.trim() : resolve8(resolvedPath, "cyberwarden-report.html");
+    const outputFile = resolve8(outputArg);
     mkdirSync4(dirname3(outputFile), { recursive: true });
     const html = renderDashboard(report, { web, version });
     writeFileSync5(outputFile, html, "utf-8");
@@ -27960,8 +28548,8 @@ function startMcpServer(version) {
 
 // src/watch/watcher.ts
 init_scanner();
-import { watch, existsSync as existsSync7, readdirSync as readdirSync3, statSync as statSync5 } from "fs";
-import { resolve as resolve8 } from "path";
+import { watch, existsSync as existsSync9, readdirSync as readdirSync3, statSync as statSync5 } from "fs";
+import { resolve as resolve9 } from "path";
 
 // src/watch/diff.ts
 init_fingerprint();
@@ -28109,8 +28697,8 @@ function startWatcher(config) {
     scanCount = 1;
   }
   for (const watchPath of config.paths) {
-    const resolvedPath = resolve8(watchPath);
-    if (!existsSync7(resolvedPath)) continue;
+    const resolvedPath = resolve9(watchPath);
+    if (!existsSync9(resolvedPath)) continue;
     const isDir = statSync5(resolvedPath).isDirectory();
     if (!isDir) continue;
     try {
@@ -28192,7 +28780,7 @@ function collectWatchDirectories(rootPath) {
       if (!entry.isDirectory()) {
         continue;
       }
-      const childPath = resolve8(currentPath, entry.name);
+      const childPath = resolve9(currentPath, entry.name);
       directories.push(childPath);
       queue.push(childPath);
     }
@@ -28209,7 +28797,7 @@ function isRecursiveWatchUnsupported(error) {
 function performInitialScan(config) {
   try {
     const targetPath = config.paths[0];
-    if (!targetPath || !existsSync7(targetPath)) return null;
+    if (!targetPath || !existsSync9(targetPath)) return null;
     const result = scan(targetPath);
     const minIndex = SEVERITY_ORDER2[config.minSeverity];
     const filteredFindings = result.findings.filter(
@@ -28226,7 +28814,7 @@ function performInitialScan(config) {
 async function handleChange(config, currentBaseline, onResult) {
   try {
     const targetPath = config.paths[0];
-    if (!targetPath || !existsSync7(targetPath)) return;
+    if (!targetPath || !existsSync9(targetPath)) return;
     const result = scan(targetPath);
     const minIndex = SEVERITY_ORDER2[config.minSeverity];
     const filteredFindings = result.findings.filter(
@@ -28252,8 +28840,8 @@ async function handleChange(config, currentBaseline, onResult) {
 }
 
 // src/runtime/policy.ts
-import { readFileSync as readFileSync6, existsSync as existsSync8 } from "fs";
-import { resolve as resolve9 } from "path";
+import { readFileSync as readFileSync7, existsSync as existsSync10 } from "fs";
+import { resolve as resolve10 } from "path";
 
 // src/runtime/types.ts
 import { z as z2 } from "zod";
@@ -28305,32 +28893,32 @@ function generateDefaultPolicy() {
 }
 
 // src/runtime/evaluator.ts
-import { appendFileSync, existsSync as existsSync9, mkdirSync as mkdirSync5 } from "fs";
+import { appendFileSync, existsSync as existsSync11, mkdirSync as mkdirSync5 } from "fs";
 import { dirname as dirname4 } from "path";
 
 // src/runtime/install.ts
-import { readFileSync as readFileSync8, writeFileSync as writeFileSync6, existsSync as existsSync11, mkdirSync as mkdirSync6, renameSync } from "fs";
-import { join as join9, dirname as dirname5 } from "path";
+import { readFileSync as readFileSync9, writeFileSync as writeFileSync6, existsSync as existsSync13, mkdirSync as mkdirSync6, renameSync } from "fs";
+import { join as join10, dirname as dirname5 } from "path";
 
 // src/runtime/status.ts
-import { existsSync as existsSync10, readFileSync as readFileSync7 } from "fs";
-import { join as join8, resolve as resolve10 } from "path";
+import { existsSync as existsSync12, readFileSync as readFileSync8 } from "fs";
+import { join as join9, resolve as resolve11 } from "path";
 function defaultLogPath(targetPath) {
-  return resolve10(targetPath, ".agentshield", "runtime.ndjson");
+  return resolve11(targetPath, ".agentshield", "runtime.ndjson");
 }
 function runtimePolicyPath(targetPath) {
-  return join8(targetPath, ".agentshield", "runtime-policy.json");
+  return join9(targetPath, ".agentshield", "runtime-policy.json");
 }
 function getRuntimeStatus(targetPath) {
   const settingsPath = resolveSettingsPath(targetPath);
-  const settingsExists = existsSync10(settingsPath);
+  const settingsExists = existsSync12(settingsPath);
   const policyPath = runtimePolicyPath(targetPath);
-  const policyExists = existsSync10(policyPath);
+  const policyExists = existsSync12(policyPath);
   let settingsValid = false;
   let hookCount = 0;
   if (settingsExists) {
     try {
-      const parsed = JSON.parse(readFileSync7(settingsPath, "utf-8"));
+      const parsed = JSON.parse(readFileSync8(settingsPath, "utf-8"));
       if (parsed === null || Array.isArray(parsed) || typeof parsed !== "object") {
         throw new Error("settings.json must contain an object");
       }
@@ -28350,18 +28938,18 @@ function getRuntimeStatus(targetPath) {
   let logPath = defaultLogPath(targetPath);
   if (policyExists) {
     try {
-      const parsed = JSON.parse(readFileSync7(policyPath, "utf-8"));
+      const parsed = JSON.parse(readFileSync8(policyPath, "utf-8"));
       const result = RuntimePolicySchema.safeParse(parsed);
       if (result.success) {
         policyValid = true;
         const configuredLogPath = result.data.log?.path ?? ".agentshield/runtime.ndjson";
-        logPath = resolve10(targetPath, configuredLogPath);
+        logPath = resolve11(targetPath, configuredLogPath);
       }
     } catch {
       policyValid = false;
     }
   }
-  const logExists = existsSync10(logPath);
+  const logExists = existsSync12(logPath);
   const hookInstalled = hookCount > 0;
   let health;
   let checkExitCode;
@@ -28419,11 +29007,11 @@ function parseJsonObject(raw) {
   return parsed;
 }
 function readSettingsFile(settingsPath) {
-  if (!existsSync11(settingsPath)) {
+  if (!existsSync13(settingsPath)) {
     return { exists: false, valid: true, value: {} };
   }
   try {
-    const parsed = parseJsonObject(readFileSync8(settingsPath, "utf-8"));
+    const parsed = parseJsonObject(readFileSync9(settingsPath, "utf-8"));
     if (!parsed) {
       return { exists: true, valid: false, value: {} };
     }
@@ -28433,14 +29021,14 @@ function readSettingsFile(settingsPath) {
   }
 }
 function runtimePolicyPath2(targetPath) {
-  return join9(targetPath, ".agentshield", "runtime-policy.json");
+  return join10(targetPath, ".agentshield", "runtime-policy.json");
 }
 function hasValidRuntimePolicy(policyPath) {
-  if (!existsSync11(policyPath)) {
+  if (!existsSync13(policyPath)) {
     return false;
   }
   try {
-    const parsed = JSON.parse(readFileSync8(policyPath, "utf-8"));
+    const parsed = JSON.parse(readFileSync9(policyPath, "utf-8"));
     return RuntimePolicySchema.safeParse(parsed).success;
   } catch {
     return false;
@@ -28451,11 +29039,11 @@ function repairHint() {
 }
 function nextBackupPath(filePath) {
   const basePath = `${filePath}.agentshield.bak`;
-  if (!existsSync11(basePath)) {
+  if (!existsSync13(basePath)) {
     return basePath;
   }
   let index = 1;
-  while (existsSync11(`${basePath}.${index}`)) {
+  while (existsSync13(`${basePath}.${index}`)) {
     index += 1;
   }
   return `${basePath}.${index}`;
@@ -28468,11 +29056,11 @@ function backupFile(filePath) {
 function installRuntimeAtPath(targetPath, settingsPath) {
   const policyPath = runtimePolicyPath2(targetPath);
   const policyDir = dirname5(policyPath);
-  if (!existsSync11(policyDir)) {
+  if (!existsSync13(policyDir)) {
     mkdirSync6(policyDir, { recursive: true });
   }
   let policyCreated = false;
-  if (!existsSync11(policyPath)) {
+  if (!existsSync13(policyPath)) {
     writeFileSync6(policyPath, generateDefaultPolicy());
     policyCreated = true;
   }
@@ -28505,7 +29093,7 @@ function installRuntimeAtPath(targetPath, settingsPath) {
   const updatedHooks = { ...hooks, PreToolUse: updatedPreToolUse };
   const updatedSettings = { ...settings, hooks: updatedHooks };
   const dir = dirname5(settingsPath);
-  if (!existsSync11(dir)) {
+  if (!existsSync13(dir)) {
     mkdirSync6(dir, { recursive: true });
   }
   writeFileSync6(settingsPath, JSON.stringify(updatedSettings, null, 2));
@@ -28530,7 +29118,7 @@ function installRuntime(targetPath) {
       message: `settings.json exists but could not be parsed. ${repairHint()}`
     };
   }
-  if (existsSync11(policyPath) && !hasValidRuntimePolicy(policyPath)) {
+  if (existsSync13(policyPath) && !hasValidRuntimePolicy(policyPath)) {
     return {
       hookInstalled: false,
       policyCreated: false,
@@ -28549,14 +29137,14 @@ function repairRuntime(targetPath) {
   const settingsState = readSettingsFile(settingsPath);
   if (settingsState.exists && !settingsState.valid) {
     const dir = dirname5(settingsPath);
-    if (!existsSync11(dir)) {
+    if (!existsSync13(dir)) {
       mkdirSync6(dir, { recursive: true });
     }
     settingsBackupPath = backupFile(settingsPath);
   }
-  if (existsSync11(policyPath) && !hasValidRuntimePolicy(policyPath)) {
+  if (existsSync13(policyPath) && !hasValidRuntimePolicy(policyPath)) {
     const policyDir = dirname5(policyPath);
-    if (!existsSync11(policyDir)) {
+    if (!existsSync13(policyDir)) {
       mkdirSync6(policyDir, { recursive: true });
     }
     policyBackupPath = backupFile(policyPath);
@@ -28581,7 +29169,7 @@ function repairRuntime(targetPath) {
 }
 function uninstallRuntime(targetPath) {
   const settingsPath = resolveSettingsPath(targetPath);
-  if (!existsSync11(settingsPath)) {
+  if (!existsSync13(settingsPath)) {
     return { removed: false, message: "No settings.json found." };
   }
   const settingsState = readSettingsFile(settingsPath);
@@ -28606,10 +29194,10 @@ function uninstallRuntime(targetPath) {
   return { removed: true, message: "AgentShield runtime hook removed." };
 }
 function resolveSettingsPath(targetPath) {
-  const claudeSettings = join9(targetPath, ".claude", "settings.json");
-  if (existsSync11(claudeSettings)) return claudeSettings;
-  const directSettings = join9(targetPath, "settings.json");
-  if (existsSync11(directSettings)) return directSettings;
+  const claudeSettings = join10(targetPath, ".claude", "settings.json");
+  if (existsSync13(claudeSettings)) return claudeSettings;
+  const directSettings = join10(targetPath, "settings.json");
+  if (existsSync13(directSettings)) return directSettings;
   return claudeSettings;
 }
 
@@ -28753,7 +29341,7 @@ function emitReportOutput(output, outputPath) {
     console.log(output);
     return;
   }
-  const resolvedOutput = resolve11(outputPath);
+  const resolvedOutput = resolve12(outputPath);
   mkdirSync10(dirname8(resolvedOutput), { recursive: true });
   writeFileSync10(resolvedOutput, output);
   console.log(`Report written to: ${resolvedOutput}`);
@@ -28788,14 +29376,14 @@ function emptySupplyChainReport() {
     }
   };
 }
-program.command("scan").description("Scan a Claude Code configuration directory for security issues").option("-p, --path <path>", "Path to scan (default: ~/.claude or current dir)").option("--web", "Also scan web-app code for common security bugs (CyberWarden)", false).option("-f, --format <format>", "Output format: terminal, json, markdown, html, dashboard, sarif", "terminal").option("-o, --output <path>", "Write the primary report output to a file").option("--fix", "Auto-apply safe fixes", false).option("--opus", "Enable Claude Opus multi-agent deep analysis", false).option("--provider <provider>", "LLM provider for --opus/--injection analysis: anthropic (default) or orcarouter", "anthropic").option("--stream", "Stream Opus analysis in real-time", false).option("--injection", "Run active prompt injection testing against the config", false).option("--sandbox", "Execute hooks in sandbox and observe behavior", false).option("--taint", "Run taint analysis (data flow tracking)", false).option("--deep", "Run ALL analysis (injection + sandbox + taint + opus)", false).option("--log <path>", "Write structured scan log to file").option("--log-format <format>", "Log format: ndjson (default) or json", "ndjson").option("--corpus", "Run scanner validation against built-in attack corpus", false).option("--corpus-gate", "Run built-in attack corpus and fail if scanner accuracy regresses", false).option("--baseline <path>", "Compare against a baseline file and report regressions").option("--save-baseline <path>", "Save current scan results as a baseline file").option("--gate", "Fail if new critical/high findings or score drops (use with --baseline)", false).option("--supply-chain", "Verify MCP npm packages against known-bad list and typosquatting", false).option("--supply-chain-online", "Also query npm registry for metadata (requires network)", false).option("--compliance <frameworks>", "Map findings to control IDs: soc2, pci, iso, all (comma-separated)").option(
+program.command("scan").description("Scan a Claude Code configuration directory for security issues").option("-p, --path <path>", "Path to scan (default: ~/.claude or current dir)").option("--web", "Also scan web-app code for common security bugs (CyberWarden)", false).option("-f, --format <format>", "Output format: terminal, json, markdown, html, dashboard, sarif, gate", "terminal").option("--client-name <name>", "Client name shown on branded handover dashboard reports").option("--agency-name <name>", "Agency or developer name shown on branded handover dashboard reports").option("-o, --output <path>", "Write the primary report output to a file").option("--fix", "Auto-apply safe fixes", false).option("--opus", "Enable Claude Opus multi-agent deep analysis", false).option("--provider <provider>", "LLM provider for --opus/--injection analysis: anthropic (default) or orcarouter", "anthropic").option("--stream", "Stream Opus analysis in real-time", false).option("--injection", "Run active prompt injection testing against the config", false).option("--sandbox", "Execute hooks in sandbox and observe behavior", false).option("--taint", "Run taint analysis (data flow tracking)", false).option("--deep", "Run ALL analysis (injection + sandbox + taint + opus)", false).option("--log <path>", "Write structured scan log to file").option("--log-format <format>", "Log format: ndjson (default) or json", "ndjson").option("--corpus", "Run scanner validation against built-in attack corpus", false).option("--corpus-gate", "Run built-in attack corpus and fail if scanner accuracy regresses", false).option("--baseline <path>", "Compare against a baseline file and report regressions").option("--save-baseline <path>", "Save current scan results as a baseline file").option("--gate", "Fail if new critical/high findings or score drops (use with --baseline)", false).option("--supply-chain", "Verify MCP npm packages against known-bad list and typosquatting", false).option("--supply-chain-online", "Also query npm registry for metadata (requires network)", false).option("--compliance <frameworks>", "Map findings to control IDs: soc2, pci, iso, all (comma-separated)").option(
   "--rule-pack <path>",
   "Load an external JSON rule pack and run it alongside built-in rules (repeatable)",
   (value, previous) => [...previous, value],
   []
 ).option("--policy <path>", "Validate against an organization policy file").option("--evidence-pack <dir>", "Write a portable evidence bundle for audits and security reviews").option("--remediation-plan <path>", "Write a stable-fingerprint JSON remediation plan").option("--no-evidence-redact", "Disable evidence-pack redaction of local paths, usernames, emails, and token-shaped strings").option("--min-severity <severity>", "Minimum severity to report: critical, high, medium, low, info", "info").option("-v, --verbose", "Show detailed output", false).action(async (options) => {
   const targetPath = resolveTargetPath(options.path);
-  if (!existsSync15(targetPath)) {
+  if (!existsSync17(targetPath)) {
     console.error(`Error: Path does not exist: ${targetPath}`);
     process.exit(1);
   }
@@ -28861,7 +29449,7 @@ program.command("scan").description("Scan a Claude Code configuration directory 
     logger.log({ level: "info", phase: "policy", message: "Validating against organization policy" });
     try {
       const { loadPolicy: loadOrgPolicy, evaluatePolicy: evaluatePolicy2, renderPolicyEvaluation: renderPolicyEvaluation2 } = await Promise.resolve().then(() => (init_policy(), policy_exports));
-      const policyResult = loadOrgPolicy(resolve11(options.policy));
+      const policyResult = loadOrgPolicy(resolve12(options.policy));
       if (!policyResult.success) {
         console.error(`
   Error: ${policyResult.error}
@@ -28907,12 +29495,20 @@ program.command("scan").description("Scan a Claude Code configuration directory 
       renderedReport = renderHtmlReport(report);
       break;
     // CyberWarden: the interactive dashboard (one offline HTML file with every finding, check and fix)
-    case "dashboard":
+    case "dashboard": {
+      const allowBranding = hasProAccess("branded-client-report");
       renderedReport = renderDashboard(report, {
         web: options.web === true,
         version: program.version() ?? "unknown",
-        extraRules
+        extraRules,
+        clientName: allowBranding ? options.clientName : void 0,
+        agencyName: allowBranding ? options.agencyName : void 0
       });
+      break;
+    }
+    // CyberWarden: noise-filtered pre-publish security gate JSON for Arizen Orichestra
+    case "gate":
+      renderedReport = renderGateJson(report, targetPath);
       break;
     case "sarif":
       renderedReport = renderSarifReport(report, {
@@ -29340,7 +29936,7 @@ baseline.command("write").description("Scan a target and write the current findi
     process.exit(1);
   }
   const targetPath = resolveTargetPath(options.path);
-  if (!existsSync15(targetPath)) {
+  if (!existsSync17(targetPath)) {
     console.error(`Error: Path does not exist: ${targetPath}`);
     process.exit(1);
   }
@@ -29351,7 +29947,7 @@ baseline.command("write").description("Scan a target and write the current findi
     findings: filterFindingsByMinSeverity(result.findings, options.minSeverity)
   };
   const report = calculateScore(filteredResult);
-  const outputPath = resolve11(options.output);
+  const outputPath = resolve12(options.output);
   saveBaseline2(filteredResult.findings, report.score, outputPath);
   const metadata = {
     baselinePath: outputPath,
@@ -29375,7 +29971,7 @@ baseline.command("write").description("Scan a target and write the current findi
 });
 program.command("watch").description("Continuously monitor config directories for security regressions").option("-p, --path <path>", "Path to watch (default: ~/.claude or current dir)").option("--debounce <ms>", "Debounce interval in milliseconds", "500").option("--alert <mode>", "Alert mode: terminal, webhook, both", "terminal").option("--webhook <url>", "Webhook URL for alerts").option("--min-severity <severity>", "Minimum severity to track: critical, high, medium, low, info", "info").option("--block", "Exit non-zero if critical findings detected (for CI integration)", false).action((options) => {
   const targetPath = resolveTargetPath(options.path);
-  if (!existsSync15(targetPath)) {
+  if (!existsSync17(targetPath)) {
     console.error(`Error: Path does not exist: ${targetPath}`);
     process.exit(1);
   }
@@ -29410,12 +30006,12 @@ program.command("watch").description("Continuously monitor config directories fo
   }
   console.log(`
   Performing initial scan to establish baseline...`);
-  const homeClaude = resolve11(
+  const homeClaude = resolve12(
     process.env.HOME ?? process.env.USERPROFILE ?? ".",
     ".claude"
   );
   const watchPaths = [targetPath];
-  if (existsSync15(homeClaude) && homeClaude !== targetPath) {
+  if (existsSync17(homeClaude) && homeClaude !== targetPath) {
     watchPaths.push(homeClaude);
     console.log(`  Also watching:  ${homeClaude}`);
   }
@@ -29455,7 +30051,7 @@ program.command("watch").description("Continuously monitor config directories fo
 });
 var runtime = program.command("runtime").description("Runtime monitoring \u2014 PreToolUse hook for policy enforcement");
 runtime.command("install").description("Install the CyberWarden PreToolUse hook into settings.json").option("-p, --path <path>", "Target directory (default: current directory)", ".").action((options) => {
-  const result = installRuntime(resolve11(options.path));
+  const result = installRuntime(resolve12(options.path));
   console.log(`
   CyberWarden Runtime Monitor
 `);
@@ -29471,7 +30067,7 @@ runtime.command("install").description("Install the CyberWarden PreToolUse hook 
   console.log();
 });
 runtime.command("uninstall").description("Remove the CyberWarden PreToolUse hook from settings.json").option("-p, --path <path>", "Target directory (default: current directory)", ".").action((options) => {
-  const result = uninstallRuntime(resolve11(options.path));
+  const result = uninstallRuntime(resolve12(options.path));
   console.log(`
   CyberWarden Runtime Monitor
 `);
@@ -29479,7 +30075,7 @@ runtime.command("uninstall").description("Remove the CyberWarden PreToolUse hook
 `);
 });
 runtime.command("status").description("Inspect runtime hook, policy, and logging readiness").option("-p, --path <path>", "Target directory (default: current directory)", ".").option("--json", "Output status as JSON", false).option("--check", "Exit non-zero when runtime monitor is not ready", false).action((options) => {
-  const result = getRuntimeStatus(resolve11(options.path));
+  const result = getRuntimeStatus(resolve12(options.path));
   if (options.json) {
     console.log(JSON.stringify(result, null, 2));
   } else {
@@ -29505,8 +30101,8 @@ runtime.command("status").description("Inspect runtime hook, policy, and logging
   }
 });
 runtime.command("repair").description("Back up invalid runtime files and restore a healthy monitor install").option("-p, --path <path>", "Target directory (default: current directory)", ".").action((options) => {
-  const result = repairRuntime(resolve11(options.path));
-  const status = getRuntimeStatus(resolve11(options.path));
+  const result = repairRuntime(resolve12(options.path));
+  const status = getRuntimeStatus(resolve12(options.path));
   console.log(`
   CyberWarden Runtime Monitor
 `);
@@ -29528,9 +30124,9 @@ runtime.command("repair").description("Back up invalid runtime files and restore
 var policyCmd = program.command("policy").description("Organization-wide security policy management");
 policyCmd.command("init").description("Generate an example organization policy file").option("-o, --output <path>", "Output path", ".agentshield/policy.json").option("--pack <pack>", "Policy pack preset: oss, team, enterprise, regulated, high-risk-hooks-mcp, ci-enforcement", "enterprise").option("--owner <owner>", "Policy owner identifier; repeat for multiple owners", collectOption, []).option("--name <name>", "Policy display name").action(async (options) => {
   const { generateExamplePolicy: generateExamplePolicy2, listPolicyPacks: listPolicyPacks2, PolicyPackSchema: PolicyPackSchema2 } = await Promise.resolve().then(() => (init_policy(), policy_exports));
-  const outputPath = resolve11(options.output);
+  const outputPath = resolve12(options.output);
   const packResult = PolicyPackSchema2.safeParse(options.pack);
-  if (existsSync15(outputPath)) {
+  if (existsSync17(outputPath)) {
     console.error(`
   Error: Policy file already exists at ${outputPath}
 `);
@@ -29543,8 +30139,8 @@ policyCmd.command("init").description("Generate an example organization policy f
 `);
     process.exit(1);
   }
-  const dir = resolve11(outputPath, "..");
-  if (!existsSync15(dir)) {
+  const dir = resolve12(outputPath, "..");
+  if (!existsSync17(dir)) {
     mkdirSync10(dir, { recursive: true });
   }
   writeFileSync10(outputPath, generateExamplePolicy2(packResult.data, {
@@ -29576,7 +30172,7 @@ policyCmd.command("export").description("Export policy pack JSON files with a ch
     }
     return result.data;
   }) : void 0;
-  const outputDir = resolve11(options.outputDir);
+  const outputDir = resolve12(options.outputDir);
   const manifest = exportPolicyPacks2({
     outputDir,
     packs,
@@ -29589,13 +30185,13 @@ policyCmd.command("export").description("Export policy pack JSON files with a ch
   }
   console.log(`
   Policy bundle written to: ${outputDir}`);
-  console.log(`  Manifest:       ${join13(outputDir, "manifest.json")}`);
+  console.log(`  Manifest:       ${join14(outputDir, "manifest.json")}`);
   console.log(`  Policies:       ${manifest.packs.length}`);
   for (const pack of manifest.packs) {
     console.log(`  - ${pack.id}: ${pack.file} (${pack.sha256})`);
   }
   if (manifest.packs[0]) {
-    console.log(`  Then run: cyberwarden scan --policy ${join13(options.outputDir, manifest.packs[0].file)}
+    console.log(`  Then run: cyberwarden scan --policy ${join14(options.outputDir, manifest.packs[0].file)}
 `);
   } else {
     console.log("");
@@ -29615,8 +30211,8 @@ policyCmd.command("promote").description("Promote a checksum-verified exported p
   }
   try {
     const result = promotePolicyPack2({
-      manifestPath: resolve11(options.manifest),
-      outputPath: resolve11(options.output),
+      manifestPath: resolve12(options.manifest),
+      outputPath: resolve12(options.output),
       pack: pack?.data,
       dryRun: options.dryRun
     });
@@ -29740,17 +30336,17 @@ program.command("mcp").description("Start a local stdio MCP server for Arizen Te
 program.parse();
 function resolveTargetPath(pathArg) {
   if (pathArg) {
-    return resolve11(pathArg);
+    return resolve12(pathArg);
   }
-  const localClaude = resolve11(process.cwd(), ".claude");
-  if (existsSync15(localClaude)) {
+  const localClaude = resolve12(process.cwd(), ".claude");
+  if (existsSync17(localClaude)) {
     return localClaude;
   }
-  const homeClaude = resolve11(
+  const homeClaude = resolve12(
     process.env.HOME ?? process.env.USERPROFILE ?? ".",
     ".claude"
   );
-  if (existsSync15(homeClaude)) {
+  if (existsSync17(homeClaude)) {
     return homeClaude;
   }
   return process.cwd();

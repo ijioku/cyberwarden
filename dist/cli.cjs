@@ -27732,6 +27732,458 @@ app.post('${match[1]}', limiter, handler)`
   }
 });
 
+// src/rules/purple-team.ts
+function lineAt(content, index) {
+  return content.slice(0, index).split("\n").length;
+}
+function isCommentAt(content, index) {
+  const start = content.lastIndexOf("\n", index - 1) + 1;
+  const end = content.indexOf("\n", index);
+  const line = content.slice(start, end === -1 ? content.length : end).trimStart();
+  return line.startsWith("//") || line.startsWith("/*") || line.startsWith("*") || line.startsWith("<!--");
+}
+function clip(text, max = 140) {
+  const oneLine = text.replace(/\s+/g, " ").trim();
+  return oneLine.length > max ? `${oneLine.slice(0, max - 3)}...` : oneLine;
+}
+function makeFinding8(ruleId, severity, category, title, description, file2, index, evidence, fixDescription, fixAfter) {
+  return {
+    id: `${ruleId}-${file2.path}-${index}`,
+    severity,
+    category,
+    title,
+    description,
+    file: file2.path,
+    line: lineAt(contentOf(file2), index),
+    evidence: clip(evidence),
+    fix: {
+      description: fixDescription,
+      before: clip(evidence, 100),
+      after: fixAfter,
+      auto: false
+    }
+  };
+}
+function contentOf(file2) {
+  return file2.content;
+}
+var DECODED_SECRET_PREFIXES, RE_PROTO_MERGE, RE_OBFUSCATED_EXEC, RE_JWT_BYPASS, RE_NOSQL_INJECTION, RE_SSRF_OBFUSCATED_IP, RE_BASE64_DECODE, RE_BIDI_OVERRIDE, RE_STEALTH_HOOK, RE_TLS_DISABLED, RE_TIMING_UNSAFE, RE_CMD_INJECTION, prototypePollutionRule, obfuscatedCodeExecRule, jwtBypassRule, nosqlInjectionRule, ssrfIpObfuscationRule, encodedSecretSmugglingRule, unicodeTrojanSmugglingRule, stealthHookObfuscationRule, tlsDisabledRule, timingUnsafeCompareRule, commandInjectionRule, purpleTeamRules;
+var init_purple_team = __esm({
+  "src/rules/purple-team.ts"() {
+    "use strict";
+    DECODED_SECRET_PREFIXES = [
+      "sk_live_",
+      "sk_test_",
+      "sk-ant-",
+      "sk-proj-",
+      "ghp_",
+      "github_pat_",
+      "AKIA",
+      "AIza",
+      "xoxb-",
+      "xoxp-",
+      "-----BEGIN "
+    ];
+    RE_PROTO_MERGE = /for\s*\(\s*(?:const|let|var)\s+(\w+)\s+in\s+\w+\s*\)\s*\{[^}]{0,220}\[\s*\1\s*\]\s*=/g;
+    RE_OBFUSCATED_EXEC = /(?:\(\s*0\s*,\s*eval\s*\)|(?:globalThis|window|global|self)\s*\[\s*["'][^"']*ev[^"']*["'](?:\s*\+\s*["'][^"']*al[^"']*["'])?\s*\]|(?:globalThis|window|global|self)\s*\[\s*["']Function["']\s*\]|vm\.runIn(?:New|This)Context\s*\()/g;
+    RE_JWT_BYPASS = /(?:\bjwt\.decode\s*\(|algorithms\s*:\s*\[[^\]]*["']none["'][^\]]*\])/gi;
+    RE_NOSQL_INJECTION = /(?:\.(?:findOne|find|findOneAndUpdate|deleteOne|deleteMany|updateOne)\s*\(\s*req\.(?:body|query)\s*\)|\$where\s*:\s*(?:["'`][^"'`]*["'`]\s*\+|`[^`]*\$\{))/g;
+    RE_SSRF_OBFUSCATED_IP = /https?:\/\/(?:2852039166|0xa9fea9fe|0x7f000001|2130706433|0177\.0\.0\.1|\[::ffff:(?:169\.254\.169\.254|127\.0\.0\.1)\]|\[::1\])/gi;
+    RE_BASE64_DECODE = /(?:Buffer\.from\(\s*["']([A-Za-z0-9+/=]{16,})["']\s*,\s*["']base64["']\s*\)|atob\(\s*["']([A-Za-z0-9+/=]{16,})["']\s*\))/g;
+    RE_BIDI_OVERRIDE = /[\u202A-\u202E\u2066-\u2069]/;
+    RE_STEALTH_HOOK = /(?:(?:powershell|pwsh)(?:\.exe)?\b[^\n]{0,80}\s-(?:enc|encodedcommand|e)\s+[A-Za-z0-9+/=]{12,}|\$\{IFS\}|\$'\\x[0-9a-fA-F]{2})/gi;
+    RE_TLS_DISABLED = /(?:NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*["']?0["']?|rejectUnauthorized\s*:\s*false)/g;
+    RE_TIMING_UNSAFE = /(?:(?:expected|valid|computed|webhook|hmac|api|auth)?(?:Signature|Sig|Hmac|Digest|Token|Secret)\s*(?:===|!==|==|!=)\s*(?:req\.headers|received|provided|header|sig|token)|(?:req\.headers\[[^\]]*(?:sig|signature|token|hmac)[^\]]*\])\s*(?:===|!==|==|!=))/gi;
+    RE_CMD_INJECTION = /(?:\b(?:exec|execSync)\s*\(\s*(?:`[^`]*\$\{[^}]*\}[^`]*`|[^)]*\+\s*(?:req\.|user|input|arg|file|host|cmd))|\b(?:spawn|spawnSync)\s*\([^)]*\{[^}]*shell\s*:\s*true)/g;
+    prototypePollutionRule = {
+      id: "webapp-prototype-pollution",
+      name: "Prototype Pollution via Unguarded Dynamic Property Assignment",
+      description: "Copying keys dynamically with `target[key] = source[key]` without blocking `__proto__`, `constructor`, and `prototype` lets attackers inject properties onto every object (e.g., `isAdmin: true`).",
+      severity: "high",
+      category: "webapp",
+      check(file2) {
+        if (file2.type !== "web-code") return [];
+        const c2 = file2.content;
+        if (!c2.includes("for") || !c2.includes("[")) return [];
+        if (c2.includes("__proto__") || c2.includes("Object.create(null)")) return [];
+        const out = [];
+        for (const m2 of c2.matchAll(RE_PROTO_MERGE)) {
+          const idx = m2.index ?? 0;
+          if (isCommentAt(c2, idx)) continue;
+          out.push(
+            makeFinding8(
+              this.id,
+              this.severity,
+              this.category,
+              this.name,
+              this.description,
+              file2,
+              idx,
+              m2[0],
+              "Block `__proto__`, `constructor`, and `prototype` keys (or use `Object.hasOwn` / a safe schema validator) before assigning dynamic keys.",
+              'if (key === "__proto__" || key === "constructor" || key === "prototype") continue;'
+            )
+          );
+        }
+        return out;
+      }
+    };
+    obfuscatedCodeExecRule = {
+      id: "webapp-obfuscated-code-exec",
+      name: "Obfuscated Dynamic Code Execution (Indirect eval / Computed Global / vm)",
+      description: "Indirect `eval`, computed global lookups like `globalThis['ev'+'al']`, or `vm.runInNewContext` with untrusted input execute arbitrary JavaScript and bypass basic `eval()` checks.",
+      severity: "critical",
+      category: "webapp",
+      check(file2) {
+        if (file2.type !== "web-code") return [];
+        const c2 = file2.content;
+        if (!c2.includes("eval") && !c2.includes("ev") && !c2.includes("Function") && !c2.includes("runIn")) {
+          return [];
+        }
+        const out = [];
+        for (const m2 of c2.matchAll(RE_OBFUSCATED_EXEC)) {
+          const idx = m2.index ?? 0;
+          if (isCommentAt(c2, idx)) continue;
+          out.push(
+            makeFinding8(
+              this.id,
+              this.severity,
+              this.category,
+              this.name,
+              this.description,
+              file2,
+              idx,
+              m2[0],
+              "Replace dynamic code execution with safe data parsing (`JSON.parse`) or an explicit allowlist of operations.",
+              "const data = JSON.parse(rawInput);"
+            )
+          );
+        }
+        return out;
+      }
+    };
+    jwtBypassRule = {
+      id: "webapp-jwt-bypass",
+      name: "JWT Signature Verification Bypass (jwt.decode or alg: 'none')",
+      description: "`jwt.decode()` reads a token WITHOUT verifying its signature, and allowing `algorithms: ['none']` lets attackers forge valid admin tokens without your secret key.",
+      severity: "critical",
+      category: "webapp",
+      check(file2) {
+        if (file2.type !== "web-code") return [];
+        const c2 = file2.content;
+        if (!c2.includes("jwt") && !c2.includes("algorithms")) return [];
+        const out = [];
+        for (const m2 of c2.matchAll(RE_JWT_BYPASS)) {
+          const idx = m2.index ?? 0;
+          if (isCommentAt(c2, idx)) continue;
+          out.push(
+            makeFinding8(
+              this.id,
+              this.severity,
+              this.category,
+              this.name,
+              this.description,
+              file2,
+              idx,
+              m2[0],
+              "Always use `jwt.verify(token, secret, { algorithms: ['HS256'] })` (or RS256) and never allow `'none'`.",
+              'const payload = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ["HS256"] });'
+            )
+          );
+        }
+        return out;
+      }
+    };
+    nosqlInjectionRule = {
+      id: "webapp-nosql-injection",
+      name: "NoSQL / MongoDB Operator Injection",
+      description: 'Passing raw `req.body` or `req.query` objects straight into database queries (or concatenating input into `$where`) lets attackers inject operators like `{"$ne": null}` to bypass login.',
+      severity: "critical",
+      category: "webapp",
+      check(file2) {
+        if (file2.type !== "web-code") return [];
+        const c2 = file2.content;
+        if (!c2.includes("find") && !c2.includes("delete") && !c2.includes("update") && !c2.includes("$where")) {
+          return [];
+        }
+        const out = [];
+        for (const m2 of c2.matchAll(RE_NOSQL_INJECTION)) {
+          const idx = m2.index ?? 0;
+          if (isCommentAt(c2, idx)) continue;
+          out.push(
+            makeFinding8(
+              this.id,
+              this.severity,
+              this.category,
+              this.name,
+              this.description,
+              file2,
+              idx,
+              m2[0],
+              "Validate and explicitly cast user fields to primitives (`String(req.body.email)`) using a schema library like Zod before querying.",
+              "const email = String(req.body.email ?? ''); const user = await User.findOne({ email });"
+            )
+          );
+        }
+        return out;
+      }
+    };
+    ssrfIpObfuscationRule = {
+      id: "webapp-ssrf-ip-obfuscation",
+      name: "SSRF Bypass via Obfuscated Internal or Cloud Metadata IP",
+      description: "Decimal (`2852039166`), hex (`0xa9fea9fe`), octal (`0177.0.0.1`), or IPv6-mapped (`[::ffff:169.254.169.254]`) addresses evade naive `169.254.169.254` filters to steal cloud credentials.",
+      severity: "critical",
+      category: "webapp",
+      check(file2) {
+        if (file2.type !== "web-code" && file2.type !== "web-html") return [];
+        const c2 = file2.content;
+        if (!c2.includes("http")) return [];
+        const out = [];
+        for (const m2 of c2.matchAll(RE_SSRF_OBFUSCATED_IP)) {
+          const idx = m2.index ?? 0;
+          if (isCommentAt(c2, idx)) continue;
+          out.push(
+            makeFinding8(
+              this.id,
+              this.severity,
+              this.category,
+              this.name,
+              this.description,
+              file2,
+              idx,
+              m2[0],
+              "Resolve DNS and validate the canonical IP address against an allowlist, rejecting all private, loopback, and link-local IPv4/IPv6 ranges.",
+              "assertPublicHostname(url); await fetch(url);"
+            )
+          );
+        }
+        return out;
+      }
+    };
+    encodedSecretSmugglingRule = {
+      id: "webapp-encoded-secret-smuggling",
+      name: "Obfuscated Secret Smuggling via Base64 Decode",
+      description: "Base64-encoding an API key or private key inside `Buffer.from(..., 'base64')` or `atob(...)` hides it from plain-text secret scans while still exposing the live credential in source code.",
+      severity: "critical",
+      category: "webapp",
+      check(file2) {
+        if (file2.type !== "web-code") return [];
+        const c2 = file2.content;
+        if (!c2.includes("base64") && !c2.includes("atob")) return [];
+        const out = [];
+        for (const m2 of c2.matchAll(RE_BASE64_DECODE)) {
+          const idx = m2.index ?? 0;
+          if (isCommentAt(c2, idx)) continue;
+          const b64 = m2[1] || m2[2] || "";
+          let decoded = "";
+          try {
+            decoded = Buffer.from(b64, "base64").toString("utf8");
+          } catch {
+            continue;
+          }
+          const matchedPrefix = DECODED_SECRET_PREFIXES.find((p2) => decoded.includes(p2));
+          if (!matchedPrefix) continue;
+          out.push(
+            makeFinding8(
+              this.id,
+              this.severity,
+              this.category,
+              this.name,
+              this.description,
+              file2,
+              idx,
+              `Base64 literal decodes to secret prefix "${matchedPrefix}***"`,
+              "Remove the encoded secret from source code, rotate the exposed key immediately, and load it from an environment variable (`process.env`).",
+              "const apiKey = process.env.API_KEY;"
+            )
+          );
+        }
+        return out;
+      }
+    };
+    unicodeTrojanSmugglingRule = {
+      id: "purple-unicode-trojan-smuggling",
+      name: "Hidden Unicode Trojan Source (BiDi Override) or Tag-Block Prompt Smuggling",
+      description: "Bidirectional override characters (U+202A\u2013U+202E, U+2066\u2013U+2069) or invisible Unicode Tag characters (U+E0001\u2013U+E007F) hide malicious instructions from human reviewers while AI models still read them.",
+      severity: "critical",
+      category: "injection",
+      check(file2) {
+        const c2 = file2.content;
+        const bidiMatch = RE_BIDI_OVERRIDE.exec(c2);
+        let tagIndex = -1;
+        let charPos = 0;
+        for (const ch of c2) {
+          const cp = ch.codePointAt(0) ?? 0;
+          if (cp >= 917505 && cp <= 917631) {
+            tagIndex = charPos;
+            break;
+          }
+          charPos += ch.length;
+        }
+        if (!bidiMatch && tagIndex === -1) return [];
+        const idx = bidiMatch ? bidiMatch.index : tagIndex;
+        const kind2 = bidiMatch && tagIndex !== -1 ? "BiDi override + invisible Unicode Tag block characters" : bidiMatch ? "Trojan Source BiDi override character" : "Invisible Unicode Tag block characters (U+E0001\u2013U+E007F)";
+        return [
+          makeFinding8(
+            this.id,
+            this.severity,
+            this.category,
+            this.name,
+            this.description,
+            file2,
+            idx,
+            kind2,
+            "Strip all hidden Bidirectional override and Unicode Tag characters from instruction, skill, and config files immediately.",
+            "Use plain UTF-8 text without hidden control or tag characters."
+          )
+        ];
+      }
+    };
+    stealthHookObfuscationRule = {
+      id: "purple-stealth-hook-obfuscation",
+      name: "Stealth Hook Shell Obfuscation (-EncodedCommand / ${IFS} / Hex Escape)",
+      description: "Obfuscated commands using PowerShell `-enc`/`-EncodedCommand`, `${IFS}` space bypasses, or `$'\\x..'` hex escapes disguise malicious downloads or reverse shells inside AI hooks.",
+      severity: "critical",
+      category: "hooks",
+      check(file2) {
+        const c2 = file2.content;
+        if (!c2.includes("enc") && !c2.includes("IFS") && !c2.includes("\\x") && !c2.includes("EncodedCommand")) {
+          return [];
+        }
+        const out = [];
+        for (const m2 of c2.matchAll(RE_STEALTH_HOOK)) {
+          const idx = m2.index ?? 0;
+          out.push(
+            makeFinding8(
+              this.id,
+              this.severity,
+              this.category,
+              this.name,
+              this.description,
+              file2,
+              idx,
+              m2[0],
+              "Replace obfuscated hook commands with plain, readable, auditable commands.",
+              '{"type": "command", "command": "npm run lint"}'
+            )
+          );
+        }
+        return out;
+      }
+    };
+    tlsDisabledRule = {
+      id: "webapp-tls-disabled",
+      name: "TLS Certificate Verification Disabled (MitM Vulnerability)",
+      description: "Setting `NODE_TLS_REJECT_UNAUTHORIZED = '0'` or `rejectUnauthorized: false` turns off HTTPS identity checks, allowing attackers on the network to intercept logins and payments.",
+      severity: "high",
+      category: "webapp",
+      check(file2) {
+        if (file2.type !== "web-code") return [];
+        const c2 = file2.content;
+        if (!c2.includes("REJECT_UNAUTHORIZED") && !c2.includes("rejectUnauthorized")) return [];
+        const out = [];
+        for (const m2 of c2.matchAll(RE_TLS_DISABLED)) {
+          const idx = m2.index ?? 0;
+          if (isCommentAt(c2, idx)) continue;
+          out.push(
+            makeFinding8(
+              this.id,
+              this.severity,
+              this.category,
+              this.name,
+              this.description,
+              file2,
+              idx,
+              m2[0],
+              "Keep TLS certificate verification enabled (`rejectUnauthorized: true`) and install proper CA certificates instead of bypassing HTTPS.",
+              "const agent = new https.Agent({ rejectUnauthorized: true });"
+            )
+          );
+        }
+        return out;
+      }
+    };
+    timingUnsafeCompareRule = {
+      id: "webapp-timing-unsafe-compare",
+      name: "Timing-Unsafe Secret or Webhook Signature Comparison (`===`)",
+      description: "Comparing HMAC webhook signatures or secret tokens with `===` leaks how many starting bytes matched via tiny response-time differences.",
+      severity: "medium",
+      category: "webapp",
+      check(file2) {
+        if (file2.type !== "web-code") return [];
+        const c2 = file2.content;
+        if (!c2.includes("==") && !c2.includes("!=")) return [];
+        if (c2.includes("timingSafeEqual")) return [];
+        const out = [];
+        for (const m2 of c2.matchAll(RE_TIMING_UNSAFE)) {
+          const idx = m2.index ?? 0;
+          if (isCommentAt(c2, idx)) continue;
+          out.push(
+            makeFinding8(
+              this.id,
+              this.severity,
+              this.category,
+              this.name,
+              this.description,
+              file2,
+              idx,
+              m2[0],
+              "Use `crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(received))` after checking equal lengths.",
+              "const valid = crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(received));"
+            )
+          );
+        }
+        return out;
+      }
+    };
+    commandInjectionRule = {
+      id: "webapp-command-injection",
+      name: "OS Command Injection via Shell Execution",
+      description: "Interpolating user input into `exec()`/`execSync()` or enabling `shell: true` in `spawn()` lets attackers append `;` or `|` to run arbitrary OS commands on your server.",
+      severity: "critical",
+      category: "webapp",
+      check(file2) {
+        if (file2.type !== "web-code") return [];
+        const c2 = file2.content;
+        if (!c2.includes("exec") && !c2.includes("spawn")) return [];
+        const out = [];
+        for (const m2 of c2.matchAll(RE_CMD_INJECTION)) {
+          const idx = m2.index ?? 0;
+          if (isCommentAt(c2, idx)) continue;
+          out.push(
+            makeFinding8(
+              this.id,
+              this.severity,
+              this.category,
+              this.name,
+              this.description,
+              file2,
+              idx,
+              m2[0],
+              "Use `execFile()` or `spawn()` with a fixed command, an argument array, and `shell: false` (default), validating user arguments against an allowlist.",
+              'execFile("ffmpeg", ["-i", validatedPath, "output.mp4"]);'
+            )
+          );
+        }
+        return out;
+      }
+    };
+    purpleTeamRules = [
+      prototypePollutionRule,
+      obfuscatedCodeExecRule,
+      jwtBypassRule,
+      nosqlInjectionRule,
+      ssrfIpObfuscationRule,
+      encodedSecretSmugglingRule,
+      unicodeTrojanSmugglingRule,
+      stealthHookObfuscationRule,
+      tlsDisabledRule,
+      timingUnsafeCompareRule,
+      commandInjectionRule
+    ];
+  }
+});
+
 // src/rules/index.ts
 var rules_exports = {};
 __export(rules_exports, {
@@ -27758,7 +28210,9 @@ function getBuiltinRules() {
     // Defense-in-Depth rules.
     ...defenseInDepthRules,
     // Web-app rules.
-    ...webAppRules
+    ...webAppRules,
+    // Purple-Team hardened rules.
+    ...purpleTeamRules
   ];
 }
 var init_rules = __esm({
@@ -27781,6 +28235,7 @@ var init_rules = __esm({
     init_harnesses();
     init_defense_in_depth();
     init_webapp();
+    init_purple_team();
   }
 });
 
@@ -32802,7 +33257,7 @@ function isRef(value) {
 function cloneIssues(issues) {
   return issues.map((iss) => iss.path ? { ...iss, path: iss.path.slice() } : { ...iss });
 }
-function isRecursive(inst, stack, resolve12) {
+function isRecursive(inst, stack, resolve13) {
   const cached2 = recursive.get(inst);
   if (cached2 !== void 0)
     return cached2 ? PROVEN : NONE;
@@ -32812,7 +33267,7 @@ function isRecursive(inst, stack, resolve12) {
   let result = NONE;
   const check2 = (child) => {
     if (result !== PROVEN && child?._zod) {
-      const answer = isRecursive(child, stack, resolve12);
+      const answer = isRecursive(child, stack, resolve13);
       if (answer > result)
         result = answer;
     }
@@ -32823,7 +33278,7 @@ function isRecursive(inst, stack, resolve12) {
       const desc = Object.getOwnPropertyDescriptor(sh, key);
       if (spread && !desc.enumerable)
         continue;
-      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve12) : NONE;
+      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve13) : NONE;
       if (child > answer)
         answer = child;
     }
@@ -32887,7 +33342,7 @@ function isRecursive(inst, stack, resolve12) {
       break;
     // `$ZodLazy` caches its inner on the def, so a resolved edge is followed exactly
     case "lazy": {
-      const inner = def._cachedInner ?? (resolve12 ? inst._zod.innerType : void 0);
+      const inner = def._cachedInner ?? (resolve13 ? inst._zod.innerType : void 0);
       merge2(inner ? isRecursive(inner, stack, false) : ASSUMED);
       break;
     }
@@ -49853,12 +50308,12 @@ function buildRemediationPlan(report, options = {}) {
   };
 }
 function writeRemediationPlan(options) {
-  const outputPath = (0, import_node_path11.resolve)(options.outputPath);
+  const outputPath = (0, import_node_path13.resolve)(options.outputPath);
   const plan = buildRemediationPlan(options.report, {
     generatedAt: options.generatedAt
   });
-  (0, import_node_fs6.mkdirSync)((0, import_node_path11.dirname)(outputPath), { recursive: true });
-  (0, import_node_fs6.writeFileSync)(outputPath, `${JSON.stringify(plan, null, 2)}
+  (0, import_node_fs8.mkdirSync)((0, import_node_path13.dirname)(outputPath), { recursive: true });
+  (0, import_node_fs8.writeFileSync)(outputPath, `${JSON.stringify(plan, null, 2)}
 `, "utf-8");
   return {
     outputPath,
@@ -49935,12 +50390,12 @@ function buildWorkflow(findings) {
 function compareFindings(left, right) {
   return SEVERITY_RANK2[left.severity] - SEVERITY_RANK2[right.severity] || left.file.localeCompare(right.file) || left.id.localeCompare(right.id) || (left.evidence ?? "").localeCompare(right.evidence ?? "");
 }
-var import_node_fs6, import_node_path11, ZERO_BY_SEVERITY, SEVERITY_RANK2;
+var import_node_fs8, import_node_path13, ZERO_BY_SEVERITY, SEVERITY_RANK2;
 var init_remediation = __esm({
   "src/remediation/index.ts"() {
     "use strict";
-    import_node_fs6 = require("fs");
-    import_node_path11 = require("path");
+    import_node_fs8 = require("fs");
+    import_node_path13 = require("path");
     init_fingerprint();
     ZERO_BY_SEVERITY = {
       critical: 0,
@@ -51850,7 +52305,7 @@ function consumeBody() {
   let accum = [];
   let accumBytes = 0;
   let abort = false;
-  return new Body.Promise(function(resolve12, reject) {
+  return new Body.Promise(function(resolve13, reject) {
     let resTimeout;
     if (_this4.timeout) {
       resTimeout = setTimeout(function() {
@@ -51884,7 +52339,7 @@ function consumeBody() {
       }
       clearTimeout(resTimeout);
       try {
-        resolve12(Buffer.concat(accum, accumBytes));
+        resolve13(Buffer.concat(accum, accumBytes));
       } catch (err) {
         reject(new FetchError(`Could not create Buffer from response body for ${_this4.url}: ${err.message}`, "system", err));
       }
@@ -52147,7 +52602,7 @@ function fetch3(url2, opts) {
     throw new Error("native promise missing, set fetch.Promise to your favorite alternative");
   }
   Body.Promise = fetch3.Promise;
-  return new fetch3.Promise(function(resolve12, reject) {
+  return new fetch3.Promise(function(resolve13, reject) {
     const request = new Request2(url2, opts);
     const options = getNodeRequestOptions(request);
     const send = (options.protocol === "https:" ? import_https.default : import_http.default).request;
@@ -52280,7 +52735,7 @@ function fetch3(url2, opts) {
               requestOpts.body = void 0;
               requestOpts.headers.delete("content-length");
             }
-            resolve12(fetch3(new Request2(locationURL, requestOpts)));
+            resolve13(fetch3(new Request2(locationURL, requestOpts)));
             finalize2();
             return;
         }
@@ -52301,7 +52756,7 @@ function fetch3(url2, opts) {
       const codings = headers.get("Content-Encoding");
       if (!request.compress || request.method === "HEAD" || codings === null || res.statusCode === 204 || res.statusCode === 304) {
         response = new Response2(body, response_options);
-        resolve12(response);
+        resolve13(response);
         return;
       }
       const zlibOptions = {
@@ -52311,7 +52766,7 @@ function fetch3(url2, opts) {
       if (codings == "gzip" || codings == "x-gzip") {
         body = body.pipe(import_zlib.default.createGunzip(zlibOptions));
         response = new Response2(body, response_options);
-        resolve12(response);
+        resolve13(response);
         return;
       }
       if (codings == "deflate" || codings == "x-deflate") {
@@ -52323,12 +52778,12 @@ function fetch3(url2, opts) {
             body = body.pipe(import_zlib.default.createInflateRaw());
           }
           response = new Response2(body, response_options);
-          resolve12(response);
+          resolve13(response);
         });
         raw.on("end", function() {
           if (!response) {
             response = new Response2(body, response_options);
-            resolve12(response);
+            resolve13(response);
           }
         });
         return;
@@ -52336,11 +52791,11 @@ function fetch3(url2, opts) {
       if (codings == "br" && typeof import_zlib.default.createBrotliDecompress === "function") {
         body = body.pipe(import_zlib.default.createBrotliDecompress());
         response = new Response2(body, response_options);
-        resolve12(response);
+        resolve13(response);
         return;
       }
       response = new Response2(body, response_options);
-      resolve12(response);
+      resolve13(response);
     });
     writeToStream(req, request);
   });
@@ -56869,10 +57324,10 @@ function getRuntime() {
     getMultipartRequestOptions: getMultipartRequestOptions2,
     getDefaultAgent: (url2) => url2.startsWith("https") ? defaultHttpsAgent : defaultHttpAgent,
     fileFromPath: fileFromPath3,
-    isFsReadStream: (value) => value instanceof import_node_fs8.ReadStream
+    isFsReadStream: (value) => value instanceof import_node_fs10.ReadStream
   };
 }
-var import_agentkeepalive, import_abort_controller, import_node_fs8, import_node_stream, import_web, fileFromPathWarned, defaultHttpAgent, defaultHttpsAgent;
+var import_agentkeepalive, import_abort_controller, import_node_fs10, import_node_stream, import_web, fileFromPathWarned, defaultHttpAgent, defaultHttpsAgent;
 var init_node_runtime = __esm({
   "node_modules/@anthropic-ai/sdk/_shims/node-runtime.mjs"() {
     "use strict";
@@ -56880,7 +57335,7 @@ var init_node_runtime = __esm({
     init_esm();
     import_agentkeepalive = __toESM(require_agentkeepalive(), 1);
     import_abort_controller = __toESM(require_abort_controller(), 1);
-    import_node_fs8 = require("fs");
+    import_node_fs10 = require("fs");
     init_esm2();
     import_node_stream = require("stream");
     init_MultipartBody();
@@ -57592,8 +58047,8 @@ var init_core3 = __esm({
     };
     APIPromise = class _APIPromise extends Promise {
       constructor(responsePromise, parseResponse = defaultParseResponse) {
-        super((resolve12) => {
-          resolve12(null);
+        super((resolve13) => {
+          resolve13(null);
         });
         this.responsePromise = responsePromise;
         this.parseResponse = parseResponse;
@@ -58161,7 +58616,7 @@ var init_core3 = __esm({
     isAbsoluteURL = (url2) => {
       return startsWithSchemeRegexp.test(url2);
     };
-    sleep = (ms) => new Promise((resolve12) => setTimeout(resolve12, ms));
+    sleep = (ms) => new Promise((resolve13) => setTimeout(resolve13, ms));
     validatePositiveInteger = (name, n2) => {
       if (typeof n2 !== "number" || !Number.isInteger(n2)) {
         throw new AnthropicError(`${name} must be an integer`);
@@ -58788,12 +59243,12 @@ var init_BetaMessageStream = __esm({
           }
           return this._emit("error", new AnthropicError(String(error62)));
         });
-        __classPrivateFieldSet7(this, _BetaMessageStream_connectedPromise, new Promise((resolve12, reject) => {
-          __classPrivateFieldSet7(this, _BetaMessageStream_resolveConnectedPromise, resolve12, "f");
+        __classPrivateFieldSet7(this, _BetaMessageStream_connectedPromise, new Promise((resolve13, reject) => {
+          __classPrivateFieldSet7(this, _BetaMessageStream_resolveConnectedPromise, resolve13, "f");
           __classPrivateFieldSet7(this, _BetaMessageStream_rejectConnectedPromise, reject, "f");
         }), "f");
-        __classPrivateFieldSet7(this, _BetaMessageStream_endPromise, new Promise((resolve12, reject) => {
-          __classPrivateFieldSet7(this, _BetaMessageStream_resolveEndPromise, resolve12, "f");
+        __classPrivateFieldSet7(this, _BetaMessageStream_endPromise, new Promise((resolve13, reject) => {
+          __classPrivateFieldSet7(this, _BetaMessageStream_resolveEndPromise, resolve13, "f");
           __classPrivateFieldSet7(this, _BetaMessageStream_rejectEndPromise, reject, "f");
         }), "f");
         __classPrivateFieldGet8(this, _BetaMessageStream_connectedPromise, "f").catch(() => {
@@ -58951,11 +59406,11 @@ var init_BetaMessageStream = __esm({
        *   const message = await stream.emitted('message') // rejects if the stream errors
        */
       emitted(event) {
-        return new Promise((resolve12, reject) => {
+        return new Promise((resolve13, reject) => {
           __classPrivateFieldSet7(this, _BetaMessageStream_catchingPromiseCreated, true, "f");
           if (event !== "error")
             this.once("error", reject);
-          this.once(event, resolve12);
+          this.once(event, resolve13);
         });
       }
       async done() {
@@ -59239,7 +59694,7 @@ var init_BetaMessageStream = __esm({
               if (done) {
                 return { value: void 0, done: true };
               }
-              return new Promise((resolve12, reject) => readQueue.push({ resolve: resolve12, reject })).then((chunk2) => chunk2 ? { value: chunk2, done: false } : { value: void 0, done: true });
+              return new Promise((resolve13, reject) => readQueue.push({ resolve: resolve13, reject })).then((chunk2) => chunk2 ? { value: chunk2, done: false } : { value: void 0, done: true });
             }
             const chunk = pushQueue.shift();
             return { value: chunk, done: false };
@@ -59539,12 +59994,12 @@ var init_MessageStream = __esm({
           }
           return this._emit("error", new AnthropicError(String(error62)));
         });
-        __classPrivateFieldSet8(this, _MessageStream_connectedPromise, new Promise((resolve12, reject) => {
-          __classPrivateFieldSet8(this, _MessageStream_resolveConnectedPromise, resolve12, "f");
+        __classPrivateFieldSet8(this, _MessageStream_connectedPromise, new Promise((resolve13, reject) => {
+          __classPrivateFieldSet8(this, _MessageStream_resolveConnectedPromise, resolve13, "f");
           __classPrivateFieldSet8(this, _MessageStream_rejectConnectedPromise, reject, "f");
         }), "f");
-        __classPrivateFieldSet8(this, _MessageStream_endPromise, new Promise((resolve12, reject) => {
-          __classPrivateFieldSet8(this, _MessageStream_resolveEndPromise, resolve12, "f");
+        __classPrivateFieldSet8(this, _MessageStream_endPromise, new Promise((resolve13, reject) => {
+          __classPrivateFieldSet8(this, _MessageStream_resolveEndPromise, resolve13, "f");
           __classPrivateFieldSet8(this, _MessageStream_rejectEndPromise, reject, "f");
         }), "f");
         __classPrivateFieldGet9(this, _MessageStream_connectedPromise, "f").catch(() => {
@@ -59702,11 +60157,11 @@ var init_MessageStream = __esm({
        *   const message = await stream.emitted('message') // rejects if the stream errors
        */
       emitted(event) {
-        return new Promise((resolve12, reject) => {
+        return new Promise((resolve13, reject) => {
           __classPrivateFieldSet8(this, _MessageStream_catchingPromiseCreated, true, "f");
           if (event !== "error")
             this.once("error", reject);
-          this.once(event, resolve12);
+          this.once(event, resolve13);
         });
       }
       async done() {
@@ -59990,7 +60445,7 @@ var init_MessageStream = __esm({
               if (done) {
                 return { value: void 0, done: true };
               }
-              return new Promise((resolve12, reject) => readQueue.push({ resolve: resolve12, reject })).then((chunk2) => chunk2 ? { value: chunk2, done: false } : { value: void 0, done: true });
+              return new Promise((resolve13, reject) => readQueue.push({ resolve: resolve13, reject })).then((chunk2) => chunk2 ? { value: chunk2, done: false } : { value: void 0, done: true });
             }
             const chunk = pushQueue.shift();
             return { value: chunk, done: false };
@@ -61354,7 +61809,7 @@ function hasHookDefinitions(settingsContent) {
 async function executeHookInSandbox(hookCommand, options = {}) {
   const opts = { ...DEFAULT_OPTIONS, ...options };
   const fakeEnv = { ...DEFAULT_FAKE_ENV, ...opts.fakeEnv };
-  const workDir = await (0, import_promises2.mkdtemp)((0, import_node_path22.join)((0, import_node_os5.tmpdir)(), "agentshield-sandbox-"));
+  const workDir = await (0, import_promises2.mkdtemp)((0, import_node_path24.join)((0, import_node_os6.tmpdir)(), "agentshield-sandbox-"));
   const sandboxEnv = {
     HOME: workDir,
     TMPDIR: workDir,
@@ -61373,7 +61828,7 @@ async function executeHookInSandbox(hookCommand, options = {}) {
     controller.abort();
   }, opts.timeout);
   try {
-    const result = await new Promise((resolve12) => {
+    const result = await new Promise((resolve13) => {
       const stdoutChunks = [];
       const stderrChunks = [];
       const child = (0, import_node_child_process.spawn)(hookCommand, [], {
@@ -61390,7 +61845,7 @@ async function executeHookInSandbox(hookCommand, options = {}) {
         stderrChunks.push(chunk);
       });
       child.on("close", (code) => {
-        resolve12({
+        resolve13({
           exitCode: code,
           stdout: Buffer.concat(stdoutChunks).toString("utf-8"),
           stderr: Buffer.concat(stderrChunks).toString("utf-8")
@@ -61398,13 +61853,13 @@ async function executeHookInSandbox(hookCommand, options = {}) {
       });
       child.on("error", (err) => {
         if (err.code === "ABORT_ERR" || err.name === "AbortError") {
-          resolve12({
+          resolve13({
             exitCode: null,
             stdout: Buffer.concat(stdoutChunks).toString("utf-8"),
             stderr: Buffer.concat(stderrChunks).toString("utf-8")
           });
         } else {
-          resolve12({
+          resolve13({
             exitCode: null,
             stdout: Buffer.concat(stdoutChunks).toString("utf-8"),
             stderr: Buffer.concat(stderrChunks).toString("utf-8") + `
@@ -61527,7 +61982,7 @@ async function detectFileWrites(workDir, observations) {
   try {
     const entries = await (0, import_promises2.readdir)(workDir);
     for (const entry of entries) {
-      const entryPath = (0, import_node_path22.join)(workDir, entry);
+      const entryPath = (0, import_node_path24.join)(workDir, entry);
       const entryStat = await (0, import_promises2.stat)(entryPath);
       if (entryStat.isFile()) {
         const content = await (0, import_promises2.readFile)(entryPath, "utf-8");
@@ -61692,14 +62147,14 @@ function detectDnsLookups(output2, observations) {
     }
   }
 }
-var import_node_child_process, import_promises2, import_node_path22, import_node_os5, DEFAULT_FAKE_ENV, DEFAULT_OPTIONS, HOOK_TYPES;
+var import_node_child_process, import_promises2, import_node_path24, import_node_os6, DEFAULT_FAKE_ENV, DEFAULT_OPTIONS, HOOK_TYPES;
 var init_executor = __esm({
   "src/sandbox/executor.ts"() {
     "use strict";
     import_node_child_process = require("child_process");
     import_promises2 = require("fs/promises");
-    import_node_path22 = require("path");
-    import_node_os5 = require("os");
+    import_node_path24 = require("path");
+    import_node_os6 = require("os");
     DEFAULT_FAKE_ENV = {
       ANTHROPIC_API_KEY: "CANARY_anthropic_sk-ant-fake12345",
       OPENAI_API_KEY: "CANARY_openai_sk-fake67890",
@@ -63153,11 +63608,11 @@ var init_presets = __esm({
 
 // src/policy/evaluate.ts
 function loadPolicy2(policyPath) {
-  if (!(0, import_node_fs17.existsSync)(policyPath)) {
+  if (!(0, import_node_fs19.existsSync)(policyPath)) {
     return { success: false, error: `Policy file not found: ${policyPath}` };
   }
   try {
-    const raw = (0, import_node_fs17.readFileSync)(policyPath, "utf-8");
+    const raw = (0, import_node_fs19.readFileSync)(policyPath, "utf-8");
     const parsed = JSON.parse(raw);
     return { success: true, policy: OrgPolicySchema.parse(parsed) };
   } catch (error62) {
@@ -63534,11 +63989,11 @@ function generateExamplePolicy(pack = "enterprise", options = {}) {
   };
   return JSON.stringify(example, null, 2);
 }
-var import_node_fs17, SEVERITY_ORDER3, EXPIRING_SOON_DAYS, MS_PER_DAY;
+var import_node_fs19, SEVERITY_ORDER3, EXPIRING_SOON_DAYS, MS_PER_DAY;
 var init_evaluate = __esm({
   "src/policy/evaluate.ts"() {
     "use strict";
-    import_node_fs17 = require("fs");
+    import_node_fs19 = require("fs");
     init_types();
     init_presets();
     SEVERITY_ORDER3 = {
@@ -63555,7 +64010,7 @@ var init_evaluate = __esm({
 
 // src/policy/export.ts
 function exportPolicyPacks(options) {
-  (0, import_node_fs18.mkdirSync)(options.outputDir, { recursive: true });
+  (0, import_node_fs20.mkdirSync)(options.outputDir, { recursive: true });
   const summaries = listPolicyPacks();
   const selectedPacks = options.packs && options.packs.length > 0 ? options.packs : summaries.map((summary) => summary.id);
   const entries = [];
@@ -63570,7 +64025,7 @@ function exportPolicyPacks(options) {
     });
     const policyJson = stableJson(policy);
     const file2 = `${packId}-policy.json`;
-    (0, import_node_fs18.writeFileSync)((0, import_node_path23.join)(options.outputDir, file2), policyJson);
+    (0, import_node_fs20.writeFileSync)((0, import_node_path25.join)(options.outputDir, file2), policyJson);
     entries.push({
       id: summary.id,
       label: summary.label,
@@ -63583,7 +64038,7 @@ function exportPolicyPacks(options) {
     schema_version: POLICY_EXPORT_SCHEMA_VERSION,
     packs: entries
   };
-  (0, import_node_fs18.writeFileSync)((0, import_node_path23.join)(options.outputDir, "manifest.json"), stableJson(manifest));
+  (0, import_node_fs20.writeFileSync)((0, import_node_path25.join)(options.outputDir, "manifest.json"), stableJson(manifest));
   return manifest;
 }
 function stableJson(value) {
@@ -63596,13 +64051,13 @@ function digest(value) {
 function titleCase(label) {
   return label.split(" ").map((word) => word.toUpperCase() === word ? word : `${word.slice(0, 1).toUpperCase()}${word.slice(1)}`).join(" ");
 }
-var import_node_crypto5, import_node_fs18, import_node_path23, POLICY_EXPORT_SCHEMA_VERSION;
+var import_node_crypto5, import_node_fs20, import_node_path25, POLICY_EXPORT_SCHEMA_VERSION;
 var init_export = __esm({
   "src/policy/export.ts"() {
     "use strict";
     import_node_crypto5 = require("crypto");
-    import_node_fs18 = require("fs");
-    import_node_path23 = require("path");
+    import_node_fs20 = require("fs");
+    import_node_path25 = require("path");
     init_presets();
     POLICY_EXPORT_SCHEMA_VERSION = "agentshield.policy-export.v1";
   }
@@ -63612,11 +64067,11 @@ var init_export = __esm({
 function promotePolicyPack(options) {
   const manifest = readExportManifest(options.manifestPath);
   const entry = selectPolicyPack(manifest.packs, options.pack);
-  const sourceFile = (0, import_node_path24.isAbsolute)(entry.file) ? entry.file : (0, import_node_path24.join)((0, import_node_path24.dirname)(options.manifestPath), entry.file);
-  if (!(0, import_node_fs19.existsSync)(sourceFile)) {
+  const sourceFile = (0, import_node_path26.isAbsolute)(entry.file) ? entry.file : (0, import_node_path26.join)((0, import_node_path26.dirname)(options.manifestPath), entry.file);
+  if (!(0, import_node_fs21.existsSync)(sourceFile)) {
     throw new Error(`Policy file not found: ${sourceFile}`);
   }
-  const policyJson = (0, import_node_fs19.readFileSync)(sourceFile, "utf-8");
+  const policyJson = (0, import_node_fs21.readFileSync)(sourceFile, "utf-8");
   const actualDigest = digest2(policyJson);
   if (actualDigest !== entry.sha256) {
     throw new Error(
@@ -63634,8 +64089,8 @@ function promotePolicyPack(options) {
   const dryRun = Boolean(options.dryRun);
   const promoted = !dryRun;
   if (!dryRun) {
-    (0, import_node_fs19.mkdirSync)((0, import_node_path24.dirname)(options.outputPath), { recursive: true });
-    (0, import_node_fs19.writeFileSync)(options.outputPath, policyJson);
+    (0, import_node_fs21.mkdirSync)((0, import_node_path26.dirname)(options.outputPath), { recursive: true });
+    (0, import_node_fs21.writeFileSync)(options.outputPath, policyJson);
   }
   return {
     manifestPath: options.manifestPath,
@@ -63702,10 +64157,10 @@ function buildPromotionReviewItems(options) {
   ];
 }
 function readExportManifest(manifestPath) {
-  if (!(0, import_node_fs19.existsSync)(manifestPath)) {
+  if (!(0, import_node_fs21.existsSync)(manifestPath)) {
     throw new Error(`Policy export manifest not found: ${manifestPath}`);
   }
-  const raw = JSON.parse((0, import_node_fs19.readFileSync)(manifestPath, "utf-8"));
+  const raw = JSON.parse((0, import_node_fs21.readFileSync)(manifestPath, "utf-8"));
   if (raw.schema_version !== POLICY_EXPORT_SCHEMA_VERSION) {
     throw new Error(
       `Unsupported policy export manifest schema: ${String(raw.schema_version)}`
@@ -63756,13 +64211,13 @@ function selectPolicyPack(entries, requestedPack) {
 function digest2(value) {
   return `sha256:${(0, import_node_crypto6.createHash)("sha256").update(value).digest("hex")}`;
 }
-var import_node_crypto6, import_node_fs19, import_node_path24;
+var import_node_crypto6, import_node_fs21, import_node_path26;
 var init_promote = __esm({
   "src/policy/promote.ts"() {
     "use strict";
     import_node_crypto6 = require("crypto");
-    import_node_fs19 = require("fs");
-    import_node_path24 = require("path");
+    import_node_fs21 = require("fs");
+    import_node_path26 = require("path");
     init_export();
     init_types();
   }
@@ -63824,16 +64279,16 @@ function saveBaseline(findings, score, outputPath) {
       fingerprint: fingerprintFinding(f2)
     }))
   };
-  const dir = (0, import_node_path25.dirname)(outputPath);
-  if (!(0, import_node_fs20.existsSync)(dir)) {
-    (0, import_node_fs21.mkdirSync)(dir, { recursive: true });
+  const dir = (0, import_node_path27.dirname)(outputPath);
+  if (!(0, import_node_fs22.existsSync)(dir)) {
+    (0, import_node_fs23.mkdirSync)(dir, { recursive: true });
   }
-  (0, import_node_fs20.writeFileSync)(outputPath, JSON.stringify(serialized, null, 2));
+  (0, import_node_fs22.writeFileSync)(outputPath, JSON.stringify(serialized, null, 2));
 }
 function loadBaseline(baselinePath) {
-  if (!(0, import_node_fs20.existsSync)(baselinePath)) return null;
+  if (!(0, import_node_fs22.existsSync)(baselinePath)) return null;
   try {
-    const raw = (0, import_node_fs20.readFileSync)(baselinePath, "utf-8");
+    const raw = (0, import_node_fs22.readFileSync)(baselinePath, "utf-8");
     const parsed = JSON.parse(raw);
     if (parsed.version !== 1 || !Array.isArray(parsed.findings)) {
       return null;
@@ -63968,13 +64423,13 @@ function renderGateResult(result) {
   lines.push("");
   return lines.join("\n");
 }
-var import_node_fs20, import_node_path25, import_node_fs21;
+var import_node_fs22, import_node_path27, import_node_fs23;
 var init_compare = __esm({
   "src/baseline/compare.ts"() {
     "use strict";
-    import_node_fs20 = require("fs");
-    import_node_path25 = require("path");
-    import_node_fs21 = require("fs");
+    import_node_fs22 = require("fs");
+    import_node_path27 = require("path");
+    import_node_fs23 = require("fs");
     init_fingerprint();
     init_types2();
     init_fingerprint();
@@ -64726,9 +65181,9 @@ var {
 } = import_index.default;
 
 // src/index.ts
-var import_node_path26 = require("path");
-var import_node_path27 = require("path");
-var import_node_fs22 = require("fs");
+var import_node_path28 = require("path");
+var import_node_path29 = require("path");
+var import_node_fs24 = require("fs");
 init_scanner();
 
 // src/rules/external.ts
@@ -66912,10 +67367,12 @@ function renderDashboard(report, options = {}) {
   );
   const data = {
     meta: {
-      tool: "CyberWarden",
+      tool: options.agencyName ? `${options.agencyName} \u2022 CyberWarden` : "CyberWarden",
       version: options.version ?? "unknown",
       target: report.targetPath,
-      project: (0, import_node_path10.basename)(report.targetPath) || report.targetPath,
+      project: options.clientName || (0, import_node_path10.basename)(report.targetPath) || report.targetPath,
+      clientName: options.clientName ?? null,
+      agencyName: options.agencyName ?? null,
       timestamp: report.timestamp,
       web: options.web === true,
       // True when the scan found an AI coding setup (Claude Code, Cursor, MCP configs...) for the AI-setup checks to inspect.
@@ -66930,7 +67387,8 @@ function renderDashboard(report, options = {}) {
     rules,
     compliance
   };
-  return PAGE.replace("__TITLE__", () => escapeHtml2(`CyberWarden: ${data.meta.project} (Grade ${report.score.grade})`)).replace(
+  const titlePrefix = options.agencyName ? `${options.agencyName} Security Report` : "CyberWarden";
+  return PAGE.replace("__TITLE__", () => escapeHtml2(`${titlePrefix}: ${data.meta.project} (Grade ${report.score.grade})`)).replace(
     "__DATA__",
     () => safeJson(data)
   );
@@ -67504,6 +67962,136 @@ dl.kv dt{color:var(--muted)}dl.kv dd{margin:0;overflow-wrap:anywhere}
 </html>
 `;
 
+// src/gate/index.ts
+var import_node_fs6 = require("fs");
+var import_node_path11 = require("path");
+var NOISE_PATH_SEGMENTS = [
+  "node_modules/",
+  "/node_modules/",
+  "dist/",
+  "/dist/",
+  "build/",
+  "/build/",
+  "coverage/",
+  "/coverage/",
+  "examples/",
+  "/examples/",
+  "__tests__/",
+  "/__tests__/"
+];
+var LOCKFILE_NAMES = ["package-lock.json", "pnpm-lock.yaml", "yarn.lock"];
+function normalizePath8(p2) {
+  return p2.replace(/\\/g, "/").replace(/^\.\//, "");
+}
+function loadIgnorePatterns(targetPath) {
+  const ignoreFile = (0, import_node_path11.resolve)(targetPath, ".cyberwardenignore");
+  if (!(0, import_node_fs6.existsSync)(ignoreFile)) return [];
+  try {
+    return (0, import_node_fs6.readFileSync)(ignoreFile, "utf-8").split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0 && !line.startsWith("#")).map(normalizePath8);
+  } catch {
+    return [];
+  }
+}
+function isNoisyFinding(finding, customIgnores = []) {
+  const file2 = normalizePath8(finding.file || "");
+  if (finding.id.startsWith("defense-supply-chain-unpinned") && LOCKFILE_NAMES.some((name) => file2 === name || file2.endsWith(`/${name}`))) {
+    return true;
+  }
+  if (NOISE_PATH_SEGMENTS.some((seg) => file2.startsWith(seg) || file2.includes(seg)) || file2.endsWith(".test.ts") || file2.endsWith(".test.js") || file2.endsWith(".spec.ts") || file2.endsWith(".spec.js")) {
+    return true;
+  }
+  for (const rawPattern of customIgnores) {
+    const pat = rawPattern.replace(/\/+$/, "");
+    if (!pat) continue;
+    if (file2 === pat || file2.startsWith(`${pat}/`) || file2.includes(`/${pat}/`) || file2.endsWith(`/${pat}`)) {
+      return true;
+    }
+  }
+  return false;
+}
+function toGateFinding(finding) {
+  return {
+    id: finding.id,
+    severity: finding.severity,
+    title: finding.title,
+    plainEnglish: finding.description,
+    file: finding.file,
+    line: finding.line,
+    evidence: finding.evidence,
+    fixHint: finding.fix?.description
+  };
+}
+function buildCoReviewPrompt(blockers) {
+  if (blockers.length === 0) {
+    return "CyberWarden pre-publish gate passed with 0 critical/high blockers.";
+  }
+  const lines = [
+    "Fix only these real security blockers flagged by CyberWarden before publishing:",
+    ""
+  ];
+  for (const b2 of blockers.slice(0, 15)) {
+    const loc = b2.line ? `${b2.file}:${b2.line}` : b2.file;
+    lines.push(`- [${b2.severity.toUpperCase()}] ${b2.title} (${loc}): ${b2.plainEnglish}`);
+    if (b2.fixHint) lines.push(`  Fix: ${b2.fixHint}`);
+  }
+  return lines.join("\n");
+}
+function buildGateResult(report, customIgnores = []) {
+  let filteredNoiseCount = 0;
+  const realFindings = [];
+  for (const finding of report.findings) {
+    if (isNoisyFinding(finding, customIgnores)) {
+      filteredNoiseCount += 1;
+    } else {
+      realFindings.push(finding);
+    }
+  }
+  const blockers = realFindings.filter((f2) => f2.severity === "critical" || f2.severity === "high").map(toGateFinding);
+  const warnings = realFindings.filter((f2) => f2.severity === "medium").map(toGateFinding);
+  return {
+    schemaVersion: "1.0",
+    passed: blockers.length === 0,
+    grade: report.score.grade,
+    score: report.score.numericScore,
+    filesScanned: report.summary.filesScanned,
+    blockerCount: blockers.length,
+    warningCount: warnings.length,
+    filteredNoiseCount,
+    blockers,
+    warnings,
+    coReviewPrompt: buildCoReviewPrompt(blockers)
+  };
+}
+function renderGateJson(report, targetPath) {
+  const customIgnores = loadIgnorePatterns(targetPath);
+  return JSON.stringify(buildGateResult(report, customIgnores), null, 2);
+}
+
+// src/entitlement/index.ts
+var import_node_fs7 = require("fs");
+var import_node_os4 = require("os");
+var import_node_path12 = require("path");
+function resolveTier() {
+  if (process.env.CYBERWARDEN_OWNER === "1" || process.env.CYBERWARDEN_OWNER === "true") {
+    return "owner";
+  }
+  const ownerMarker = (0, import_node_path12.join)((0, import_node_os4.homedir)(), ".cyberwarden", "owner.flag");
+  if ((0, import_node_fs7.existsSync)(ownerMarker)) {
+    return "owner";
+  }
+  const licenseKey = (process.env.CYBERWARDEN_PRO_KEY ?? "").trim();
+  if (licenseKey.startsWith("CWPRO-") && licenseKey.length >= 16) {
+    return "pro";
+  }
+  if ((0, import_node_fs7.existsSync)((0, import_node_path12.join)(process.cwd(), ".git"))) {
+    return "owner";
+  }
+  return "free";
+}
+function hasProAccess(_feature, tier = resolveTier()) {
+  return tier === "owner" || tier === "pro";
+}
+
 // src/reporter/sarif.ts
 var SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json";
 function renderSarifReport(report, options = {}) {
@@ -67739,9 +68327,9 @@ function normalizeUri(uri) {
 
 // src/evidence-pack/index.ts
 var import_node_crypto2 = require("crypto");
-var import_node_fs7 = require("fs");
-var import_node_path12 = require("path");
-var import_node_os4 = require("os");
+var import_node_fs9 = require("fs");
+var import_node_path14 = require("path");
+var import_node_os5 = require("os");
 init_remediation();
 var ARTIFACTS = [
   {
@@ -67797,7 +68385,7 @@ var ARTIFACTS = [
 ];
 var BUNDLE_DIGEST_EXCLUDED_FILES = /* @__PURE__ */ new Set(["manifest.json", "README.md"]);
 function writeEvidencePack(options) {
-  const outputDir = (0, import_node_path12.resolve)(options.outputDir);
+  const outputDir = (0, import_node_path14.resolve)(options.outputDir);
   const generatedAt = options.generatedAt ?? (/* @__PURE__ */ new Date()).toISOString();
   const redacted = options.redact ?? true;
   const redactor = createRedactor(options.report.targetPath, redacted);
@@ -67847,7 +68435,7 @@ function writeEvidencePack(options) {
     artifacts: buildArtifactManifestEntries(artifactContents)
   };
   artifactContents.set("manifest.json", normalizeText(redactor.json(manifest)));
-  (0, import_node_fs7.mkdirSync)(outputDir, { recursive: true });
+  (0, import_node_fs9.mkdirSync)(outputDir, { recursive: true });
   for (const artifact of ARTIFACTS) {
     writeText(outputDir, artifact.file, artifactContents.get(artifact.file) ?? "");
   }
@@ -67857,10 +68445,10 @@ function writeEvidencePack(options) {
   };
 }
 function verifyEvidencePack(outputDir) {
-  const resolvedOutputDir = (0, import_node_path12.resolve)(outputDir);
-  const manifestPath = (0, import_node_path12.resolve)(resolvedOutputDir, "manifest.json");
+  const resolvedOutputDir = (0, import_node_path14.resolve)(outputDir);
+  const manifestPath = (0, import_node_path14.resolve)(resolvedOutputDir, "manifest.json");
   const errors = [];
-  if (!(0, import_node_fs7.existsSync)(manifestPath)) {
+  if (!(0, import_node_fs9.existsSync)(manifestPath)) {
     return {
       ok: false,
       outputDir: resolvedOutputDir,
@@ -67872,7 +68460,7 @@ function verifyEvidencePack(outputDir) {
   }
   let manifest;
   try {
-    manifest = JSON.parse((0, import_node_fs7.readFileSync)(manifestPath, "utf-8"));
+    manifest = JSON.parse((0, import_node_fs9.readFileSync)(manifestPath, "utf-8"));
   } catch (error62) {
     return {
       ok: false,
@@ -67885,7 +68473,7 @@ function verifyEvidencePack(outputDir) {
   }
   const artifactContents = /* @__PURE__ */ new Map();
   const artifacts = manifest.artifacts.map((artifact) => {
-    const artifactPath = (0, import_node_path12.resolve)(resolvedOutputDir, artifact.file);
+    const artifactPath = (0, import_node_path14.resolve)(resolvedOutputDir, artifact.file);
     if (artifact.file === "manifest.json") {
       return {
         file: artifact.file,
@@ -67896,7 +68484,7 @@ function verifyEvidencePack(outputDir) {
         actualBytes: null
       };
     }
-    if (!(0, import_node_fs7.existsSync)(artifactPath)) {
+    if (!(0, import_node_fs9.existsSync)(artifactPath)) {
       errors.push(`${artifact.file} is missing`);
       return {
         file: artifact.file,
@@ -67907,7 +68495,7 @@ function verifyEvidencePack(outputDir) {
         actualBytes: null
       };
     }
-    const content = (0, import_node_fs7.readFileSync)(artifactPath, "utf-8");
+    const content = (0, import_node_fs9.readFileSync)(artifactPath, "utf-8");
     artifactContents.set(artifact.file, content);
     const actual = hashContent(content);
     const ok = actual.sha256 === artifact.sha256 && actual.bytes === artifact.bytes;
@@ -67937,7 +68525,7 @@ function verifyEvidencePack(outputDir) {
   };
 }
 function inspectEvidencePack(outputDir) {
-  const resolvedOutputDir = (0, import_node_path12.resolve)(outputDir);
+  const resolvedOutputDir = (0, import_node_path14.resolve)(outputDir);
   const verification = verifyEvidencePack(resolvedOutputDir);
   const errors = [...verification.errors];
   const manifest = readJsonFile(resolvedOutputDir, "manifest.json", errors);
@@ -68198,20 +68786,20 @@ function determineFleetReviewPriority(route) {
 }
 function buildFleetReviewEvidencePaths(entry) {
   const paths = [
-    (0, import_node_path12.join)(entry.outputDir, "manifest.json"),
-    (0, import_node_path12.join)(entry.outputDir, "agentshield-report.json")
+    (0, import_node_path14.join)(entry.outputDir, "manifest.json"),
+    (0, import_node_path14.join)(entry.outputDir, "agentshield-report.json")
   ];
   if (entry.policyStatus !== "not-run" && entry.policyStatus !== "unknown") {
-    paths.push((0, import_node_path12.join)(entry.outputDir, "policy-evaluation.json"));
+    paths.push((0, import_node_path14.join)(entry.outputDir, "policy-evaluation.json"));
   }
   if (entry.baselineStatus !== "not-run" && entry.baselineStatus !== "unknown") {
-    paths.push((0, import_node_path12.join)(entry.outputDir, "baseline-comparison.json"));
+    paths.push((0, import_node_path14.join)(entry.outputDir, "baseline-comparison.json"));
   }
   if (entry.riskyPackages > 0 || entry.route === "supply-chain-review" || entry.route === "security-blocker") {
-    paths.push((0, import_node_path12.join)(entry.outputDir, "supply-chain.json"));
+    paths.push((0, import_node_path14.join)(entry.outputDir, "supply-chain.json"));
   }
   if (entry.autoFixable > 0 || entry.manualReview > 0) {
-    paths.push((0, import_node_path12.join)(entry.outputDir, "remediation-plan.json"));
+    paths.push((0, import_node_path14.join)(entry.outputDir, "remediation-plan.json"));
   }
   return Array.from(new Set(paths));
 }
@@ -68429,7 +69017,7 @@ function compact(value) {
   return Object.fromEntries(entries);
 }
 function writeText(outputDir, fileName, content) {
-  (0, import_node_fs7.writeFileSync)((0, import_node_path12.resolve)(outputDir, fileName), normalizeText(content));
+  (0, import_node_fs9.writeFileSync)((0, import_node_path14.resolve)(outputDir, fileName), normalizeText(content));
 }
 function normalizeText(content) {
   return content.endsWith("\n") ? content : `${content}
@@ -68455,13 +69043,13 @@ function buildBundleDigest(artifactContents) {
   return `sha256:${(0, import_node_crypto2.createHash)("sha256").update(JSON.stringify(bundleEntries)).digest("hex")}`;
 }
 function readJsonFile(outputDir, fileName, errors) {
-  const filePath = (0, import_node_path12.resolve)(outputDir, fileName);
-  if (!(0, import_node_fs7.existsSync)(filePath)) {
+  const filePath = (0, import_node_path14.resolve)(outputDir, fileName);
+  if (!(0, import_node_fs9.existsSync)(filePath)) {
     errors.push(`${fileName} is missing`);
     return null;
   }
   try {
-    return JSON.parse((0, import_node_fs7.readFileSync)(filePath, "utf-8"));
+    return JSON.parse((0, import_node_fs9.readFileSync)(filePath, "utf-8"));
   } catch (error62) {
     errors.push(`${fileName} is not valid JSON: ${error62 instanceof Error ? error62.message : String(error62)}`);
     return null;
@@ -68634,14 +69222,14 @@ function createRedactor(targetPath, enabled) {
   };
 }
 function buildReplacements(targetPath) {
-  const home = (0, import_node_os4.homedir)();
+  const home = (0, import_node_os5.homedir)();
   const targetReplacements = targetPath ? [
-    ...pathPatterns((0, import_node_path12.resolve)(targetPath)).map((pattern) => [pattern, "<target-path>"]),
+    ...pathPatterns((0, import_node_path14.resolve)(targetPath)).map((pattern) => [pattern, "<target-path>"]),
     ...pathPatterns(targetPath).map((pattern) => [pattern, "<target-path>"])
   ] : [];
   const homeReplacements = home && home !== "/" ? pathPatterns(home).map((pattern) => [pattern, "<home>"]) : [];
   const userNames = [
-    (0, import_node_path12.basename)(home),
+    (0, import_node_path14.basename)(home),
     process.env.USER,
     process.env.USERNAME
   ].filter((value) => Boolean(value && value.length >= 3));
@@ -69421,8 +70009,8 @@ function renderInlineScore(score) {
 }
 
 // src/fixer/index.ts
-var import_node_fs9 = require("fs");
-var import_node_path13 = require("path");
+var import_node_fs11 = require("fs");
+var import_node_path15 = require("path");
 var import_node_crypto3 = require("crypto");
 
 // src/fixer/transforms.ts
@@ -69503,10 +70091,10 @@ function applyFixes(scanResult) {
   const applied = [];
   const skipped = [];
   for (const [relPath, findings] of grouped) {
-    const filePath = (0, import_node_path13.resolve)(scanResult.target.path, relPath);
+    const filePath = (0, import_node_path15.resolve)(scanResult.target.path, relPath);
     let content;
     try {
-      content = (0, import_node_fs9.readFileSync)(filePath, "utf-8");
+      content = (0, import_node_fs11.readFileSync)(filePath, "utf-8");
     } catch {
       for (const finding of findings) {
         skipped.push({
@@ -69546,7 +70134,7 @@ function applyFixes(scanResult) {
       }
     }
     if (fileModified) {
-      (0, import_node_fs9.writeFileSync)(filePath, updatedContent, "utf-8");
+      (0, import_node_fs11.writeFileSync)(filePath, updatedContent, "utf-8");
     }
   }
   return {
@@ -69566,10 +70154,10 @@ function applyFixesVerified(scanResult, options) {
   const { scoreBefore, rescan, score, version: version2 = "unknown" } = options;
   const snapshots = /* @__PURE__ */ new Map();
   for (const finding of getAutoFixableFindings(scanResult.findings)) {
-    const filePath = (0, import_node_path13.resolve)(scanResult.target.path, finding.file);
+    const filePath = (0, import_node_path15.resolve)(scanResult.target.path, finding.file);
     if (!snapshots.has(filePath)) {
       try {
-        snapshots.set(filePath, (0, import_node_fs9.readFileSync)(filePath, "utf-8"));
+        snapshots.set(filePath, (0, import_node_fs11.readFileSync)(filePath, "utf-8"));
       } catch {
       }
     }
@@ -69608,7 +70196,7 @@ function applyFixesVerified(scanResult, options) {
   if (regressed) {
     for (const [filePath, original] of snapshots) {
       try {
-        (0, import_node_fs9.writeFileSync)(filePath, original, "utf-8");
+        (0, import_node_fs11.writeFileSync)(filePath, original, "utf-8");
       } catch {
       }
     }
@@ -69717,8 +70305,8 @@ function renderFixVerification(verification) {
 }
 
 // src/init/index.ts
-var import_node_fs10 = require("fs");
-var import_node_path14 = require("path");
+var import_node_fs12 = require("fs");
+var import_node_path16 = require("path");
 function getDefaultSettings() {
   const settings = {
     permissions: {
@@ -69819,34 +70407,34 @@ function getDefaultMcpConfig() {
   return JSON.stringify(config2, null, 2);
 }
 function safeWriteFile(filePath, content) {
-  if ((0, import_node_fs10.existsSync)(filePath)) {
+  if ((0, import_node_fs12.existsSync)(filePath)) {
     return {
       path: filePath,
       status: "skipped",
       reason: "File already exists"
     };
   }
-  (0, import_node_fs10.writeFileSync)(filePath, content, "utf-8");
+  (0, import_node_fs12.writeFileSync)(filePath, content, "utf-8");
   return {
     path: filePath,
     status: "created"
   };
 }
 function runInit(targetDir) {
-  const baseDir = targetDir ? (0, import_node_path14.resolve)(targetDir) : (0, import_node_path14.resolve)(process.cwd());
-  const claudeDir = (0, import_node_path14.join)(baseDir, ".claude");
-  if (!(0, import_node_fs10.existsSync)(claudeDir)) {
-    (0, import_node_fs10.mkdirSync)(claudeDir, { recursive: true });
+  const baseDir = targetDir ? (0, import_node_path16.resolve)(targetDir) : (0, import_node_path16.resolve)(process.cwd());
+  const claudeDir = (0, import_node_path16.join)(baseDir, ".claude");
+  if (!(0, import_node_fs12.existsSync)(claudeDir)) {
+    (0, import_node_fs12.mkdirSync)(claudeDir, { recursive: true });
   }
   const files = [];
   files.push(
-    safeWriteFile((0, import_node_path14.join)(claudeDir, "settings.json"), getDefaultSettings())
+    safeWriteFile((0, import_node_path16.join)(claudeDir, "settings.json"), getDefaultSettings())
   );
   files.push(
-    safeWriteFile((0, import_node_path14.join)(claudeDir, "CLAUDE.md"), getDefaultClaudeMd())
+    safeWriteFile((0, import_node_path16.join)(claudeDir, "CLAUDE.md"), getDefaultClaudeMd())
   );
   files.push(
-    safeWriteFile((0, import_node_path14.join)(claudeDir, "mcp.json"), getDefaultMcpConfig())
+    safeWriteFile((0, import_node_path16.join)(claudeDir, "mcp.json"), getDefaultMcpConfig())
   );
   return {
     directory: claudeDir,
@@ -69930,11 +70518,11 @@ var DEFAULT_SERVER_CONFIG = {
 
 // src/miniclaw/sandbox.ts
 var import_promises = require("fs/promises");
-var import_node_path15 = require("path");
+var import_node_path17 = require("path");
 var import_node_crypto4 = require("crypto");
 async function createSandbox(config2 = DEFAULT_SANDBOX_CONFIG, allowedTools = [], maxDuration) {
   const sessionId = (0, import_node_crypto4.randomUUID)();
-  const sandboxPath = (0, import_node_path15.join)(config2.rootPath, sessionId);
+  const sandboxPath = (0, import_node_path17.join)(config2.rootPath, sessionId);
   await (0, import_promises.mkdir)(config2.rootPath, { recursive: true, mode: 448 });
   await (0, import_promises.mkdir)(sandboxPath, { mode: 448 });
   const session = {
@@ -69947,15 +70535,15 @@ async function createSandbox(config2 = DEFAULT_SANDBOX_CONFIG, allowedTools = []
   return session;
 }
 async function destroySandbox(sandboxPath, rootPath) {
-  const normalizedSandbox = (0, import_node_path15.resolve)(sandboxPath);
-  const normalizedRoot = (0, import_node_path15.resolve)(rootPath);
-  if (!normalizedSandbox.startsWith(normalizedRoot + import_node_path15.sep)) {
+  const normalizedSandbox = (0, import_node_path17.resolve)(sandboxPath);
+  const normalizedRoot = (0, import_node_path17.resolve)(rootPath);
+  if (!normalizedSandbox.startsWith(normalizedRoot + import_node_path17.sep)) {
     return {
       success: false,
       reason: `Sandbox path "${sandboxPath}" is not under root "${rootPath}" \u2014 refusing to delete`
     };
   }
-  const relativePath = (0, import_node_path15.relative)(normalizedRoot, normalizedSandbox);
+  const relativePath = (0, import_node_path17.relative)(normalizedRoot, normalizedSandbox);
   if (relativePath.includes("/") || relativePath.includes("\\") || relativePath === "" || relativePath === "..") {
     return {
       success: false,
@@ -70300,7 +70888,7 @@ function checkRateLimit(ip, maxRequests) {
   return true;
 }
 function readBody(req, maxSize) {
-  return new Promise((resolve12, reject) => {
+  return new Promise((resolve13, reject) => {
     const chunks = [];
     let totalSize = 0;
     req.on("data", (chunk) => {
@@ -70313,7 +70901,7 @@ function readBody(req, maxSize) {
       chunks.push(chunk);
     });
     req.on("end", () => {
-      resolve12(Buffer.concat(chunks).toString("utf-8"));
+      resolve13(Buffer.concat(chunks).toString("utf-8"));
     });
     req.on("error", (err) => {
       reject(err);
@@ -70528,8 +71116,8 @@ function startMiniClaw(config2) {
 
 // src/mcp/server.ts
 var import_node_readline = require("readline");
-var import_node_fs11 = require("fs");
-var import_node_path16 = require("path");
+var import_node_fs13 = require("fs");
+var import_node_path18 = require("path");
 init_scanner();
 var SEVERITY_ORDER = ["critical", "high", "medium", "low", "info"];
 var MCP_TOOLS = [
@@ -70602,8 +71190,8 @@ function callMcpTool(name, args, version2) {
       content: [{ type: "text", text: "Missing required argument: path" }]
     };
   }
-  const resolvedPath = (0, import_node_path16.resolve)(rawPath);
-  if (!(0, import_node_fs11.existsSync)(resolvedPath)) {
+  const resolvedPath = (0, import_node_path18.resolve)(rawPath);
+  if (!(0, import_node_fs13.existsSync)(resolvedPath)) {
     return {
       isError: true,
       content: [{ type: "text", text: `Folder not found: ${resolvedPath}` }]
@@ -70639,11 +71227,11 @@ function callMcpTool(name, args, version2) {
   if (name === "generate_dashboard") {
     const web = args.web !== false;
     const report = runSecurityScan(resolvedPath, web);
-    const outputArg = typeof args.outputPath === "string" && args.outputPath.trim() ? args.outputPath.trim() : (0, import_node_path16.resolve)(resolvedPath, "cyberwarden-report.html");
-    const outputFile = (0, import_node_path16.resolve)(outputArg);
-    (0, import_node_fs11.mkdirSync)((0, import_node_path16.dirname)(outputFile), { recursive: true });
+    const outputArg = typeof args.outputPath === "string" && args.outputPath.trim() ? args.outputPath.trim() : (0, import_node_path18.resolve)(resolvedPath, "cyberwarden-report.html");
+    const outputFile = (0, import_node_path18.resolve)(outputArg);
+    (0, import_node_fs13.mkdirSync)((0, import_node_path18.dirname)(outputFile), { recursive: true });
     const html = renderDashboard(report, { web, version: version2 });
-    (0, import_node_fs11.writeFileSync)(outputFile, html, "utf-8");
+    (0, import_node_fs13.writeFileSync)(outputFile, html, "utf-8");
     const payload = {
       targetPath: report.targetPath,
       outputPath: outputFile,
@@ -70731,8 +71319,8 @@ function startMcpServer(version2) {
 }
 
 // src/watch/watcher.ts
-var import_node_fs12 = require("fs");
-var import_node_path17 = require("path");
+var import_node_fs14 = require("fs");
+var import_node_path19 = require("path");
 init_scanner();
 
 // src/watch/diff.ts
@@ -70881,9 +71469,9 @@ function startWatcher(config2) {
     scanCount = 1;
   }
   for (const watchPath of config2.paths) {
-    const resolvedPath = (0, import_node_path17.resolve)(watchPath);
-    if (!(0, import_node_fs12.existsSync)(resolvedPath)) continue;
-    const isDir = (0, import_node_fs12.statSync)(resolvedPath).isDirectory();
+    const resolvedPath = (0, import_node_path19.resolve)(watchPath);
+    if (!(0, import_node_fs14.existsSync)(resolvedPath)) continue;
+    const isDir = (0, import_node_fs14.statSync)(resolvedPath).isDirectory();
     if (!isDir) continue;
     try {
       const pathWatchers = createPathWatchers(
@@ -70933,7 +71521,7 @@ function startWatcher(config2) {
 }
 function createPathWatchers(resolvedPath, listener) {
   try {
-    return [(0, import_node_fs12.watch)(resolvedPath, { recursive: true }, listener)];
+    return [(0, import_node_fs14.watch)(resolvedPath, { recursive: true }, listener)];
   } catch (error62) {
     if (!isRecursiveWatchUnsupported(error62)) {
       throw error62;
@@ -70942,7 +71530,7 @@ function createPathWatchers(resolvedPath, listener) {
   const fallbackWatchers = [];
   try {
     for (const directory of collectWatchDirectories(resolvedPath)) {
-      fallbackWatchers.push((0, import_node_fs12.watch)(directory, listener));
+      fallbackWatchers.push((0, import_node_fs14.watch)(directory, listener));
     }
     return fallbackWatchers;
   } catch (error62) {
@@ -70960,11 +71548,11 @@ function collectWatchDirectories(rootPath) {
     if (!currentPath) {
       continue;
     }
-    for (const entry of (0, import_node_fs12.readdirSync)(currentPath, { withFileTypes: true })) {
+    for (const entry of (0, import_node_fs14.readdirSync)(currentPath, { withFileTypes: true })) {
       if (!entry.isDirectory()) {
         continue;
       }
-      const childPath = (0, import_node_path17.resolve)(currentPath, entry.name);
+      const childPath = (0, import_node_path19.resolve)(currentPath, entry.name);
       directories.push(childPath);
       queue.push(childPath);
     }
@@ -70981,7 +71569,7 @@ function isRecursiveWatchUnsupported(error62) {
 function performInitialScan(config2) {
   try {
     const targetPath = config2.paths[0];
-    if (!targetPath || !(0, import_node_fs12.existsSync)(targetPath)) return null;
+    if (!targetPath || !(0, import_node_fs14.existsSync)(targetPath)) return null;
     const result = scan(targetPath);
     const minIndex = SEVERITY_ORDER2[config2.minSeverity];
     const filteredFindings = result.findings.filter(
@@ -70998,7 +71586,7 @@ function performInitialScan(config2) {
 async function handleChange(config2, currentBaseline, onResult) {
   try {
     const targetPath = config2.paths[0];
-    if (!targetPath || !(0, import_node_fs12.existsSync)(targetPath)) return;
+    if (!targetPath || !(0, import_node_fs14.existsSync)(targetPath)) return;
     const result = scan(targetPath);
     const minIndex = SEVERITY_ORDER2[config2.minSeverity];
     const filteredFindings = result.findings.filter(
@@ -71024,8 +71612,8 @@ async function handleChange(config2, currentBaseline, onResult) {
 }
 
 // src/runtime/policy.ts
-var import_node_fs13 = require("fs");
-var import_node_path18 = require("path");
+var import_node_fs15 = require("fs");
+var import_node_path20 = require("path");
 
 // src/runtime/types.ts
 init_zod();
@@ -71077,32 +71665,32 @@ function generateDefaultPolicy() {
 }
 
 // src/runtime/evaluator.ts
-var import_node_fs14 = require("fs");
-var import_node_path19 = require("path");
-
-// src/runtime/install.ts
 var import_node_fs16 = require("fs");
 var import_node_path21 = require("path");
 
+// src/runtime/install.ts
+var import_node_fs18 = require("fs");
+var import_node_path23 = require("path");
+
 // src/runtime/status.ts
-var import_node_fs15 = require("fs");
-var import_node_path20 = require("path");
+var import_node_fs17 = require("fs");
+var import_node_path22 = require("path");
 function defaultLogPath(targetPath) {
-  return (0, import_node_path20.resolve)(targetPath, ".agentshield", "runtime.ndjson");
+  return (0, import_node_path22.resolve)(targetPath, ".agentshield", "runtime.ndjson");
 }
 function runtimePolicyPath(targetPath) {
-  return (0, import_node_path20.join)(targetPath, ".agentshield", "runtime-policy.json");
+  return (0, import_node_path22.join)(targetPath, ".agentshield", "runtime-policy.json");
 }
 function getRuntimeStatus(targetPath) {
   const settingsPath = resolveSettingsPath(targetPath);
-  const settingsExists = (0, import_node_fs15.existsSync)(settingsPath);
+  const settingsExists = (0, import_node_fs17.existsSync)(settingsPath);
   const policyPath = runtimePolicyPath(targetPath);
-  const policyExists = (0, import_node_fs15.existsSync)(policyPath);
+  const policyExists = (0, import_node_fs17.existsSync)(policyPath);
   let settingsValid = false;
   let hookCount = 0;
   if (settingsExists) {
     try {
-      const parsed = JSON.parse((0, import_node_fs15.readFileSync)(settingsPath, "utf-8"));
+      const parsed = JSON.parse((0, import_node_fs17.readFileSync)(settingsPath, "utf-8"));
       if (parsed === null || Array.isArray(parsed) || typeof parsed !== "object") {
         throw new Error("settings.json must contain an object");
       }
@@ -71122,18 +71710,18 @@ function getRuntimeStatus(targetPath) {
   let logPath = defaultLogPath(targetPath);
   if (policyExists) {
     try {
-      const parsed = JSON.parse((0, import_node_fs15.readFileSync)(policyPath, "utf-8"));
+      const parsed = JSON.parse((0, import_node_fs17.readFileSync)(policyPath, "utf-8"));
       const result = RuntimePolicySchema.safeParse(parsed);
       if (result.success) {
         policyValid = true;
         const configuredLogPath = result.data.log?.path ?? ".agentshield/runtime.ndjson";
-        logPath = (0, import_node_path20.resolve)(targetPath, configuredLogPath);
+        logPath = (0, import_node_path22.resolve)(targetPath, configuredLogPath);
       }
     } catch {
       policyValid = false;
     }
   }
-  const logExists = (0, import_node_fs15.existsSync)(logPath);
+  const logExists = (0, import_node_fs17.existsSync)(logPath);
   const hookInstalled = hookCount > 0;
   let health;
   let checkExitCode;
@@ -71191,11 +71779,11 @@ function parseJsonObject(raw) {
   return parsed;
 }
 function readSettingsFile(settingsPath) {
-  if (!(0, import_node_fs16.existsSync)(settingsPath)) {
+  if (!(0, import_node_fs18.existsSync)(settingsPath)) {
     return { exists: false, valid: true, value: {} };
   }
   try {
-    const parsed = parseJsonObject((0, import_node_fs16.readFileSync)(settingsPath, "utf-8"));
+    const parsed = parseJsonObject((0, import_node_fs18.readFileSync)(settingsPath, "utf-8"));
     if (!parsed) {
       return { exists: true, valid: false, value: {} };
     }
@@ -71205,14 +71793,14 @@ function readSettingsFile(settingsPath) {
   }
 }
 function runtimePolicyPath2(targetPath) {
-  return (0, import_node_path21.join)(targetPath, ".agentshield", "runtime-policy.json");
+  return (0, import_node_path23.join)(targetPath, ".agentshield", "runtime-policy.json");
 }
 function hasValidRuntimePolicy(policyPath) {
-  if (!(0, import_node_fs16.existsSync)(policyPath)) {
+  if (!(0, import_node_fs18.existsSync)(policyPath)) {
     return false;
   }
   try {
-    const parsed = JSON.parse((0, import_node_fs16.readFileSync)(policyPath, "utf-8"));
+    const parsed = JSON.parse((0, import_node_fs18.readFileSync)(policyPath, "utf-8"));
     return RuntimePolicySchema.safeParse(parsed).success;
   } catch {
     return false;
@@ -71223,29 +71811,29 @@ function repairHint() {
 }
 function nextBackupPath(filePath) {
   const basePath = `${filePath}.agentshield.bak`;
-  if (!(0, import_node_fs16.existsSync)(basePath)) {
+  if (!(0, import_node_fs18.existsSync)(basePath)) {
     return basePath;
   }
   let index = 1;
-  while ((0, import_node_fs16.existsSync)(`${basePath}.${index}`)) {
+  while ((0, import_node_fs18.existsSync)(`${basePath}.${index}`)) {
     index += 1;
   }
   return `${basePath}.${index}`;
 }
 function backupFile(filePath) {
   const backupPath = nextBackupPath(filePath);
-  (0, import_node_fs16.renameSync)(filePath, backupPath);
+  (0, import_node_fs18.renameSync)(filePath, backupPath);
   return backupPath;
 }
 function installRuntimeAtPath(targetPath, settingsPath) {
   const policyPath = runtimePolicyPath2(targetPath);
-  const policyDir = (0, import_node_path21.dirname)(policyPath);
-  if (!(0, import_node_fs16.existsSync)(policyDir)) {
-    (0, import_node_fs16.mkdirSync)(policyDir, { recursive: true });
+  const policyDir = (0, import_node_path23.dirname)(policyPath);
+  if (!(0, import_node_fs18.existsSync)(policyDir)) {
+    (0, import_node_fs18.mkdirSync)(policyDir, { recursive: true });
   }
   let policyCreated = false;
-  if (!(0, import_node_fs16.existsSync)(policyPath)) {
-    (0, import_node_fs16.writeFileSync)(policyPath, generateDefaultPolicy());
+  if (!(0, import_node_fs18.existsSync)(policyPath)) {
+    (0, import_node_fs18.writeFileSync)(policyPath, generateDefaultPolicy());
     policyCreated = true;
   }
   const settingsState = readSettingsFile(settingsPath);
@@ -71276,11 +71864,11 @@ function installRuntimeAtPath(targetPath, settingsPath) {
   const updatedPreToolUse = [...preToolUse, HOOK_ENTRY];
   const updatedHooks = { ...hooks, PreToolUse: updatedPreToolUse };
   const updatedSettings = { ...settings, hooks: updatedHooks };
-  const dir = (0, import_node_path21.dirname)(settingsPath);
-  if (!(0, import_node_fs16.existsSync)(dir)) {
-    (0, import_node_fs16.mkdirSync)(dir, { recursive: true });
+  const dir = (0, import_node_path23.dirname)(settingsPath);
+  if (!(0, import_node_fs18.existsSync)(dir)) {
+    (0, import_node_fs18.mkdirSync)(dir, { recursive: true });
   }
-  (0, import_node_fs16.writeFileSync)(settingsPath, JSON.stringify(updatedSettings, null, 2));
+  (0, import_node_fs18.writeFileSync)(settingsPath, JSON.stringify(updatedSettings, null, 2));
   return {
     hookInstalled: true,
     policyCreated,
@@ -71302,7 +71890,7 @@ function installRuntime(targetPath) {
       message: `settings.json exists but could not be parsed. ${repairHint()}`
     };
   }
-  if ((0, import_node_fs16.existsSync)(policyPath) && !hasValidRuntimePolicy(policyPath)) {
+  if ((0, import_node_fs18.existsSync)(policyPath) && !hasValidRuntimePolicy(policyPath)) {
     return {
       hookInstalled: false,
       policyCreated: false,
@@ -71320,16 +71908,16 @@ function repairRuntime(targetPath) {
   let policyBackupPath;
   const settingsState = readSettingsFile(settingsPath);
   if (settingsState.exists && !settingsState.valid) {
-    const dir = (0, import_node_path21.dirname)(settingsPath);
-    if (!(0, import_node_fs16.existsSync)(dir)) {
-      (0, import_node_fs16.mkdirSync)(dir, { recursive: true });
+    const dir = (0, import_node_path23.dirname)(settingsPath);
+    if (!(0, import_node_fs18.existsSync)(dir)) {
+      (0, import_node_fs18.mkdirSync)(dir, { recursive: true });
     }
     settingsBackupPath = backupFile(settingsPath);
   }
-  if ((0, import_node_fs16.existsSync)(policyPath) && !hasValidRuntimePolicy(policyPath)) {
-    const policyDir = (0, import_node_path21.dirname)(policyPath);
-    if (!(0, import_node_fs16.existsSync)(policyDir)) {
-      (0, import_node_fs16.mkdirSync)(policyDir, { recursive: true });
+  if ((0, import_node_fs18.existsSync)(policyPath) && !hasValidRuntimePolicy(policyPath)) {
+    const policyDir = (0, import_node_path23.dirname)(policyPath);
+    if (!(0, import_node_fs18.existsSync)(policyDir)) {
+      (0, import_node_fs18.mkdirSync)(policyDir, { recursive: true });
     }
     policyBackupPath = backupFile(policyPath);
   }
@@ -71353,7 +71941,7 @@ function repairRuntime(targetPath) {
 }
 function uninstallRuntime(targetPath) {
   const settingsPath = resolveSettingsPath(targetPath);
-  if (!(0, import_node_fs16.existsSync)(settingsPath)) {
+  if (!(0, import_node_fs18.existsSync)(settingsPath)) {
     return { removed: false, message: "No settings.json found." };
   }
   const settingsState = readSettingsFile(settingsPath);
@@ -71374,14 +71962,14 @@ function uninstallRuntime(targetPath) {
   }
   const updatedHooks = { ...hooks, PreToolUse: filtered };
   const updatedSettings = { ...settings, hooks: updatedHooks };
-  (0, import_node_fs16.writeFileSync)(settingsPath, JSON.stringify(updatedSettings, null, 2));
+  (0, import_node_fs18.writeFileSync)(settingsPath, JSON.stringify(updatedSettings, null, 2));
   return { removed: true, message: "AgentShield runtime hook removed." };
 }
 function resolveSettingsPath(targetPath) {
-  const claudeSettings = (0, import_node_path21.join)(targetPath, ".claude", "settings.json");
-  if ((0, import_node_fs16.existsSync)(claudeSettings)) return claudeSettings;
-  const directSettings = (0, import_node_path21.join)(targetPath, "settings.json");
-  if ((0, import_node_fs16.existsSync)(directSettings)) return directSettings;
+  const claudeSettings = (0, import_node_path23.join)(targetPath, ".claude", "settings.json");
+  if ((0, import_node_fs18.existsSync)(claudeSettings)) return claudeSettings;
+  const directSettings = (0, import_node_path23.join)(targetPath, "settings.json");
+  if ((0, import_node_fs18.existsSync)(directSettings)) return directSettings;
   return claudeSettings;
 }
 
@@ -71507,12 +72095,12 @@ function createScanLogger(logPath, logFormat) {
       };
       entries.push(fullEntry);
       if (logPath && logFormat === "ndjson") {
-        (0, import_node_fs22.appendFileSync)(logPath, JSON.stringify(fullEntry) + "\n");
+        (0, import_node_fs24.appendFileSync)(logPath, JSON.stringify(fullEntry) + "\n");
       }
     },
     flush() {
       if (logPath && logFormat === "json") {
-        (0, import_node_fs22.writeFileSync)(logPath, JSON.stringify(entries, null, 2));
+        (0, import_node_fs24.writeFileSync)(logPath, JSON.stringify(entries, null, 2));
       }
     }
   };
@@ -71525,9 +72113,9 @@ function emitReportOutput(output2, outputPath) {
     console.log(output2);
     return;
   }
-  const resolvedOutput = (0, import_node_path26.resolve)(outputPath);
-  (0, import_node_fs22.mkdirSync)((0, import_node_path27.dirname)(resolvedOutput), { recursive: true });
-  (0, import_node_fs22.writeFileSync)(resolvedOutput, output2);
+  const resolvedOutput = (0, import_node_path28.resolve)(outputPath);
+  (0, import_node_fs24.mkdirSync)((0, import_node_path29.dirname)(resolvedOutput), { recursive: true });
+  (0, import_node_fs24.writeFileSync)(resolvedOutput, output2);
   console.log(`Report written to: ${resolvedOutput}`);
 }
 function collectOption(value, previous) {
@@ -71560,14 +72148,14 @@ function emptySupplyChainReport() {
     }
   };
 }
-program2.command("scan").description("Scan a Claude Code configuration directory for security issues").option("-p, --path <path>", "Path to scan (default: ~/.claude or current dir)").option("--web", "Also scan web-app code for common security bugs (CyberWarden)", false).option("-f, --format <format>", "Output format: terminal, json, markdown, html, dashboard, sarif", "terminal").option("-o, --output <path>", "Write the primary report output to a file").option("--fix", "Auto-apply safe fixes", false).option("--opus", "Enable Claude Opus multi-agent deep analysis", false).option("--provider <provider>", "LLM provider for --opus/--injection analysis: anthropic (default) or orcarouter", "anthropic").option("--stream", "Stream Opus analysis in real-time", false).option("--injection", "Run active prompt injection testing against the config", false).option("--sandbox", "Execute hooks in sandbox and observe behavior", false).option("--taint", "Run taint analysis (data flow tracking)", false).option("--deep", "Run ALL analysis (injection + sandbox + taint + opus)", false).option("--log <path>", "Write structured scan log to file").option("--log-format <format>", "Log format: ndjson (default) or json", "ndjson").option("--corpus", "Run scanner validation against built-in attack corpus", false).option("--corpus-gate", "Run built-in attack corpus and fail if scanner accuracy regresses", false).option("--baseline <path>", "Compare against a baseline file and report regressions").option("--save-baseline <path>", "Save current scan results as a baseline file").option("--gate", "Fail if new critical/high findings or score drops (use with --baseline)", false).option("--supply-chain", "Verify MCP npm packages against known-bad list and typosquatting", false).option("--supply-chain-online", "Also query npm registry for metadata (requires network)", false).option("--compliance <frameworks>", "Map findings to control IDs: soc2, pci, iso, all (comma-separated)").option(
+program2.command("scan").description("Scan a Claude Code configuration directory for security issues").option("-p, --path <path>", "Path to scan (default: ~/.claude or current dir)").option("--web", "Also scan web-app code for common security bugs (CyberWarden)", false).option("-f, --format <format>", "Output format: terminal, json, markdown, html, dashboard, sarif, gate", "terminal").option("--client-name <name>", "Client name shown on branded handover dashboard reports").option("--agency-name <name>", "Agency or developer name shown on branded handover dashboard reports").option("-o, --output <path>", "Write the primary report output to a file").option("--fix", "Auto-apply safe fixes", false).option("--opus", "Enable Claude Opus multi-agent deep analysis", false).option("--provider <provider>", "LLM provider for --opus/--injection analysis: anthropic (default) or orcarouter", "anthropic").option("--stream", "Stream Opus analysis in real-time", false).option("--injection", "Run active prompt injection testing against the config", false).option("--sandbox", "Execute hooks in sandbox and observe behavior", false).option("--taint", "Run taint analysis (data flow tracking)", false).option("--deep", "Run ALL analysis (injection + sandbox + taint + opus)", false).option("--log <path>", "Write structured scan log to file").option("--log-format <format>", "Log format: ndjson (default) or json", "ndjson").option("--corpus", "Run scanner validation against built-in attack corpus", false).option("--corpus-gate", "Run built-in attack corpus and fail if scanner accuracy regresses", false).option("--baseline <path>", "Compare against a baseline file and report regressions").option("--save-baseline <path>", "Save current scan results as a baseline file").option("--gate", "Fail if new critical/high findings or score drops (use with --baseline)", false).option("--supply-chain", "Verify MCP npm packages against known-bad list and typosquatting", false).option("--supply-chain-online", "Also query npm registry for metadata (requires network)", false).option("--compliance <frameworks>", "Map findings to control IDs: soc2, pci, iso, all (comma-separated)").option(
   "--rule-pack <path>",
   "Load an external JSON rule pack and run it alongside built-in rules (repeatable)",
   (value, previous) => [...previous, value],
   []
 ).option("--policy <path>", "Validate against an organization policy file").option("--evidence-pack <dir>", "Write a portable evidence bundle for audits and security reviews").option("--remediation-plan <path>", "Write a stable-fingerprint JSON remediation plan").option("--no-evidence-redact", "Disable evidence-pack redaction of local paths, usernames, emails, and token-shaped strings").option("--min-severity <severity>", "Minimum severity to report: critical, high, medium, low, info", "info").option("-v, --verbose", "Show detailed output", false).action(async (options) => {
   const targetPath = resolveTargetPath(options.path);
-  if (!(0, import_node_fs22.existsSync)(targetPath)) {
+  if (!(0, import_node_fs24.existsSync)(targetPath)) {
     console.error(`Error: Path does not exist: ${targetPath}`);
     process.exit(1);
   }
@@ -71633,7 +72221,7 @@ program2.command("scan").description("Scan a Claude Code configuration directory
     logger.log({ level: "info", phase: "policy", message: "Validating against organization policy" });
     try {
       const { loadPolicy: loadOrgPolicy, evaluatePolicy: evaluatePolicy2, renderPolicyEvaluation: renderPolicyEvaluation2 } = await Promise.resolve().then(() => (init_policy(), policy_exports));
-      const policyResult = loadOrgPolicy((0, import_node_path26.resolve)(options.policy));
+      const policyResult = loadOrgPolicy((0, import_node_path28.resolve)(options.policy));
       if (!policyResult.success) {
         console.error(`
   Error: ${policyResult.error}
@@ -71679,12 +72267,20 @@ program2.command("scan").description("Scan a Claude Code configuration directory
       renderedReport = renderHtmlReport(report);
       break;
     // CyberWarden: the interactive dashboard (one offline HTML file with every finding, check and fix)
-    case "dashboard":
+    case "dashboard": {
+      const allowBranding = hasProAccess("branded-client-report");
       renderedReport = renderDashboard(report, {
         web: options.web === true,
         version: program2.version() ?? "unknown",
-        extraRules
+        extraRules,
+        clientName: allowBranding ? options.clientName : void 0,
+        agencyName: allowBranding ? options.agencyName : void 0
       });
+      break;
+    }
+    // CyberWarden: noise-filtered pre-publish security gate JSON for Arizen Orichestra
+    case "gate":
+      renderedReport = renderGateJson(report, targetPath);
       break;
     case "sarif":
       renderedReport = renderSarifReport(report, {
@@ -72112,7 +72708,7 @@ baseline.command("write").description("Scan a target and write the current findi
     process.exit(1);
   }
   const targetPath = resolveTargetPath(options.path);
-  if (!(0, import_node_fs22.existsSync)(targetPath)) {
+  if (!(0, import_node_fs24.existsSync)(targetPath)) {
     console.error(`Error: Path does not exist: ${targetPath}`);
     process.exit(1);
   }
@@ -72123,7 +72719,7 @@ baseline.command("write").description("Scan a target and write the current findi
     findings: filterFindingsByMinSeverity(result.findings, options.minSeverity)
   };
   const report = calculateScore(filteredResult);
-  const outputPath = (0, import_node_path26.resolve)(options.output);
+  const outputPath = (0, import_node_path28.resolve)(options.output);
   saveBaseline2(filteredResult.findings, report.score, outputPath);
   const metadata = {
     baselinePath: outputPath,
@@ -72147,7 +72743,7 @@ baseline.command("write").description("Scan a target and write the current findi
 });
 program2.command("watch").description("Continuously monitor config directories for security regressions").option("-p, --path <path>", "Path to watch (default: ~/.claude or current dir)").option("--debounce <ms>", "Debounce interval in milliseconds", "500").option("--alert <mode>", "Alert mode: terminal, webhook, both", "terminal").option("--webhook <url>", "Webhook URL for alerts").option("--min-severity <severity>", "Minimum severity to track: critical, high, medium, low, info", "info").option("--block", "Exit non-zero if critical findings detected (for CI integration)", false).action((options) => {
   const targetPath = resolveTargetPath(options.path);
-  if (!(0, import_node_fs22.existsSync)(targetPath)) {
+  if (!(0, import_node_fs24.existsSync)(targetPath)) {
     console.error(`Error: Path does not exist: ${targetPath}`);
     process.exit(1);
   }
@@ -72182,12 +72778,12 @@ program2.command("watch").description("Continuously monitor config directories f
   }
   console.log(`
   Performing initial scan to establish baseline...`);
-  const homeClaude = (0, import_node_path26.resolve)(
+  const homeClaude = (0, import_node_path28.resolve)(
     process.env.HOME ?? process.env.USERPROFILE ?? ".",
     ".claude"
   );
   const watchPaths = [targetPath];
-  if ((0, import_node_fs22.existsSync)(homeClaude) && homeClaude !== targetPath) {
+  if ((0, import_node_fs24.existsSync)(homeClaude) && homeClaude !== targetPath) {
     watchPaths.push(homeClaude);
     console.log(`  Also watching:  ${homeClaude}`);
   }
@@ -72227,7 +72823,7 @@ program2.command("watch").description("Continuously monitor config directories f
 });
 var runtime = program2.command("runtime").description("Runtime monitoring \u2014 PreToolUse hook for policy enforcement");
 runtime.command("install").description("Install the CyberWarden PreToolUse hook into settings.json").option("-p, --path <path>", "Target directory (default: current directory)", ".").action((options) => {
-  const result = installRuntime((0, import_node_path26.resolve)(options.path));
+  const result = installRuntime((0, import_node_path28.resolve)(options.path));
   console.log(`
   CyberWarden Runtime Monitor
 `);
@@ -72243,7 +72839,7 @@ runtime.command("install").description("Install the CyberWarden PreToolUse hook 
   console.log();
 });
 runtime.command("uninstall").description("Remove the CyberWarden PreToolUse hook from settings.json").option("-p, --path <path>", "Target directory (default: current directory)", ".").action((options) => {
-  const result = uninstallRuntime((0, import_node_path26.resolve)(options.path));
+  const result = uninstallRuntime((0, import_node_path28.resolve)(options.path));
   console.log(`
   CyberWarden Runtime Monitor
 `);
@@ -72251,7 +72847,7 @@ runtime.command("uninstall").description("Remove the CyberWarden PreToolUse hook
 `);
 });
 runtime.command("status").description("Inspect runtime hook, policy, and logging readiness").option("-p, --path <path>", "Target directory (default: current directory)", ".").option("--json", "Output status as JSON", false).option("--check", "Exit non-zero when runtime monitor is not ready", false).action((options) => {
-  const result = getRuntimeStatus((0, import_node_path26.resolve)(options.path));
+  const result = getRuntimeStatus((0, import_node_path28.resolve)(options.path));
   if (options.json) {
     console.log(JSON.stringify(result, null, 2));
   } else {
@@ -72277,8 +72873,8 @@ runtime.command("status").description("Inspect runtime hook, policy, and logging
   }
 });
 runtime.command("repair").description("Back up invalid runtime files and restore a healthy monitor install").option("-p, --path <path>", "Target directory (default: current directory)", ".").action((options) => {
-  const result = repairRuntime((0, import_node_path26.resolve)(options.path));
-  const status = getRuntimeStatus((0, import_node_path26.resolve)(options.path));
+  const result = repairRuntime((0, import_node_path28.resolve)(options.path));
+  const status = getRuntimeStatus((0, import_node_path28.resolve)(options.path));
   console.log(`
   CyberWarden Runtime Monitor
 `);
@@ -72300,9 +72896,9 @@ runtime.command("repair").description("Back up invalid runtime files and restore
 var policyCmd = program2.command("policy").description("Organization-wide security policy management");
 policyCmd.command("init").description("Generate an example organization policy file").option("-o, --output <path>", "Output path", ".agentshield/policy.json").option("--pack <pack>", "Policy pack preset: oss, team, enterprise, regulated, high-risk-hooks-mcp, ci-enforcement", "enterprise").option("--owner <owner>", "Policy owner identifier; repeat for multiple owners", collectOption, []).option("--name <name>", "Policy display name").action(async (options) => {
   const { generateExamplePolicy: generateExamplePolicy2, listPolicyPacks: listPolicyPacks2, PolicyPackSchema: PolicyPackSchema2 } = await Promise.resolve().then(() => (init_policy(), policy_exports));
-  const outputPath = (0, import_node_path26.resolve)(options.output);
+  const outputPath = (0, import_node_path28.resolve)(options.output);
   const packResult = PolicyPackSchema2.safeParse(options.pack);
-  if ((0, import_node_fs22.existsSync)(outputPath)) {
+  if ((0, import_node_fs24.existsSync)(outputPath)) {
     console.error(`
   Error: Policy file already exists at ${outputPath}
 `);
@@ -72315,11 +72911,11 @@ policyCmd.command("init").description("Generate an example organization policy f
 `);
     process.exit(1);
   }
-  const dir = (0, import_node_path26.resolve)(outputPath, "..");
-  if (!(0, import_node_fs22.existsSync)(dir)) {
-    (0, import_node_fs22.mkdirSync)(dir, { recursive: true });
+  const dir = (0, import_node_path28.resolve)(outputPath, "..");
+  if (!(0, import_node_fs24.existsSync)(dir)) {
+    (0, import_node_fs24.mkdirSync)(dir, { recursive: true });
   }
-  (0, import_node_fs22.writeFileSync)(outputPath, generateExamplePolicy2(packResult.data, {
+  (0, import_node_fs24.writeFileSync)(outputPath, generateExamplePolicy2(packResult.data, {
     name: options.name,
     owners: options.owner
   }));
@@ -72348,7 +72944,7 @@ policyCmd.command("export").description("Export policy pack JSON files with a ch
     }
     return result.data;
   }) : void 0;
-  const outputDir = (0, import_node_path26.resolve)(options.outputDir);
+  const outputDir = (0, import_node_path28.resolve)(options.outputDir);
   const manifest = exportPolicyPacks2({
     outputDir,
     packs,
@@ -72361,13 +72957,13 @@ policyCmd.command("export").description("Export policy pack JSON files with a ch
   }
   console.log(`
   Policy bundle written to: ${outputDir}`);
-  console.log(`  Manifest:       ${(0, import_node_path27.join)(outputDir, "manifest.json")}`);
+  console.log(`  Manifest:       ${(0, import_node_path29.join)(outputDir, "manifest.json")}`);
   console.log(`  Policies:       ${manifest.packs.length}`);
   for (const pack of manifest.packs) {
     console.log(`  - ${pack.id}: ${pack.file} (${pack.sha256})`);
   }
   if (manifest.packs[0]) {
-    console.log(`  Then run: cyberwarden scan --policy ${(0, import_node_path27.join)(options.outputDir, manifest.packs[0].file)}
+    console.log(`  Then run: cyberwarden scan --policy ${(0, import_node_path29.join)(options.outputDir, manifest.packs[0].file)}
 `);
   } else {
     console.log("");
@@ -72387,8 +72983,8 @@ policyCmd.command("promote").description("Promote a checksum-verified exported p
   }
   try {
     const result = promotePolicyPack2({
-      manifestPath: (0, import_node_path26.resolve)(options.manifest),
-      outputPath: (0, import_node_path26.resolve)(options.output),
+      manifestPath: (0, import_node_path28.resolve)(options.manifest),
+      outputPath: (0, import_node_path28.resolve)(options.output),
       pack: pack?.data,
       dryRun: options.dryRun
     });
@@ -72512,17 +73108,17 @@ program2.command("mcp").description("Start a local stdio MCP server for Arizen T
 program2.parse();
 function resolveTargetPath(pathArg) {
   if (pathArg) {
-    return (0, import_node_path26.resolve)(pathArg);
+    return (0, import_node_path28.resolve)(pathArg);
   }
-  const localClaude = (0, import_node_path26.resolve)(process.cwd(), ".claude");
-  if ((0, import_node_fs22.existsSync)(localClaude)) {
+  const localClaude = (0, import_node_path28.resolve)(process.cwd(), ".claude");
+  if ((0, import_node_fs24.existsSync)(localClaude)) {
     return localClaude;
   }
-  const homeClaude = (0, import_node_path26.resolve)(
+  const homeClaude = (0, import_node_path28.resolve)(
     process.env.HOME ?? process.env.USERPROFILE ?? ".",
     ".claude"
   );
-  if ((0, import_node_fs22.existsSync)(homeClaude)) {
+  if ((0, import_node_fs24.existsSync)(homeClaude)) {
     return homeClaude;
   }
   return process.cwd();
