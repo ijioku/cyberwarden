@@ -1,6 +1,7 @@
 # NEXT STEPS: CyberWarden Windows Desktop App (Handoff for Claude)
 
 Updated 2026-12-19. Read this whole file before editing anything.
+**Start here:** the 1.7.0 installer is already rebuilt (4-tab UI + 285 rules). Begin at "Next Atomic Steps" step 1 (smoke test), then step 2.
 **Strict Rules:**
 - **Never sign, tag, or credit any AI** in commits, PRs, branches, READMEs, or code. Git identity is `ijioku` (`112877441+ijioku@users.noreply.github.com`).
 - **Never push directly to `main`.** Work on branch `feat/windows-desktop-app` (Pull Request #1: `https://github.com/ijioku/cyberwarden/pull/1`).
@@ -83,3 +84,15 @@ Updated 2026-12-19. Read this whole file before editing anything.
 - **Desktop `.exe` build:** `npm --prefix desktop run tauri -- build`
 - **Installer output:** `desktop/src-tauri/target/release/bundle/nsis/CyberWarden_1.7.0_x64-setup.exe`
 - **Updater signing key (local, private, never commit):** `%USERPROFILE%\.tauri\cyberwarden.key`
+
+## Ready-to-Run Commands & Output Locations (PowerShell Normal)
+
+- `cd C:\dev\cyberwarden`
+- **Orichestra pre-publish gate (prints JSON to terminal; add `-o gate.json` to save):**
+  `node dist/cli.cjs scan --path examples/vulnerable-shop --web --format gate`
+- **Branded client report (read-only HTML report — lands at `C:\dev\cyberwarden\client-report.html`):**
+  `node dist/cli.cjs scan --path examples/fixed-shop --web --format dashboard --client-name "Lagos Bistro" --agency-name "Dozen Digital" -o client-report.html`
+- **Open the HTML report:** `start C:\dev\cyberwarden\client-report.html`
+- **Broken sample HTML report with real Fix plan (lands at `C:\dev\cyberwarden\vuln-report.html`):**
+  `node dist/cli.cjs scan --path examples/vulnerable-shop --web --format dashboard --client-name "Demo Broken Shop" --agency-name "Dozen Digital" -o vuln-report.html`
+- **Real antivirus/malware scan & Quarantine/Delete fixes:** ONLY inside the **CyberWarden Desktop `.exe` app** (`Tab 2: Virus & Malware Scan`), never inside the read-only HTML browser report.
