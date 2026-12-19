@@ -835,3 +835,74 @@ h1 {
   border-top: 1px solid var(--line);
   padding-top: 12px;
 }
+
+/* Stop the scrolling grid from squeezing its cards, which used to cut opened lists off with no way to see the rest. */
+.system-grid > * {
+  flex-shrink: 0;
+}
+
+/* Action text after each count, telling the user what a click will do while the card is closed. */
+.dropdown-hint::after {
+  content: " · Click to expand ▾";
+}
+
+/* Same hint while the card is open: a click now collapses it. */
+.dropdown-card[open] > .dropdown-summary .dropdown-hint::after {
+  content: " · Click to collapse ▴";
+}
+
+/* Light hover feedback so the header clearly looks clickable. */
+.dropdown-summary:hover {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+/* Every result list (threats, heavy apps, caches, remote access, startup) gets a capped height and its own scroll bar. */
+.sys-list {
+  max-height: 50vh;
+  overflow-y: auto;
+  /* Room on the right so the scroll bar never sits on top of the rows. */
+  padding-right: 6px;
+}
+
+/* Cache cleaner body: the inner cache list scrolls, so the body itself stays a plain column. */
+.dropdown-body > .sys-list {
+  max-height: 50vh;
+}
+
+/* Preview of the largest files inside one cache folder also scrolls when long. */
+.cache-preview ul {
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+/* Always-visible, themed scroll bars for the lists above (WebView2 / Chromium). */
+.sys-list::-webkit-scrollbar,
+.cache-preview ul::-webkit-scrollbar,
+.system-grid::-webkit-scrollbar {
+  width: 10px;
+}
+
+/* Scroll bar track: a soft line-coloured groove. */
+.sys-list::-webkit-scrollbar-track,
+.cache-preview ul::-webkit-scrollbar-track,
+.system-grid::-webkit-scrollbar-track {
+  background: var(--bg);
+  border-radius: 8px;
+}
+
+/* Scroll bar handle: accent colour so it stands out in both light and dark themes. */
+.sys-list::-webkit-scrollbar-thumb,
+.cache-preview ul::-webkit-scrollbar-thumb,
+.system-grid::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--accent) 55%, var(--line));
+  border-radius: 8px;
+  border: 2px solid var(--bg);
+}
+
+/* Darker handle on hover. */
+.sys-list::-webkit-scrollbar-thumb:hover,
+.cache-preview ul::-webkit-scrollbar-thumb:hover,
+.system-grid::-webkit-scrollbar-thumb:hover {
+  background: var(--accent);
+}
+

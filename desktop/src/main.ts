@@ -711,7 +711,7 @@ async function loadSystemSnapshot(): Promise<void> {
 function renderSnapshot(snap: SystemSnapshot): void {
   // Tab 3A: Grouped heavy apps.
   ramSummary.textContent = `Current RAM: ${snap.usedRamGb} GB / ${snap.totalRamGb} GB used. Apps are grouped cleanly so you can close heavy ones in one click.`;
-  procCountHint.textContent = `${snap.heavyProcesses.length} apps (>50 MB) — Click to toggle`;
+  procCountHint.textContent = `${snap.heavyProcesses.length} apps (>50 MB)`;
   processList.innerHTML = "";
   if (snap.heavyProcesses.length === 0) {
     const ok = document.createElement("div");
@@ -753,7 +753,7 @@ function renderSnapshot(snap: SystemSnapshot): void {
 
   // Tab 3B: Safe PC & Browser Cache Cleaner dropdown.
   const totalCacheMb = Math.round(snap.caches.reduce((acc, c) => acc + c.sizeMb, 0) * 10) / 10;
-  cacheSummaryHint.textContent = `${totalCacheMb} MB across ${snap.caches.length} folders — Click to expand`;
+  cacheSummaryHint.textContent = `${totalCacheMb} MB across ${snap.caches.length} folders`;
   cacheSummary.textContent = `Total ${totalCacheMb} MB cleanable. Keeps all logins, passwords, and bookmarks untouched.`;
   cacheList.innerHTML = "";
   for (const cache of snap.caches) {
@@ -870,7 +870,7 @@ function renderSnapshot(snap: SystemSnapshot): void {
     }
   }
 
-  startupCountHint.textContent = `${startups.length} startup items — Click to expand`;
+  startupCountHint.textContent = `${startups.length} startup items`;
   startupList.innerHTML = "";
   if (startups.length === 0) {
     const ok = document.createElement("div");
