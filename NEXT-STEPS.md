@@ -1,7 +1,7 @@
 # NEXT STEPS: CyberWarden Windows Desktop App (Handoff for Claude)
 
-Updated 2026-12-19. Read this whole file before editing anything.
-**Start here:** the 1.7.0 installer is already rebuilt (4-tab UI + 285 rules). Begin at "Next Atomic Steps" step 1 (smoke test), then step 2.
+Updated 2026-12-22. Read this whole file before editing anything.
+**Start here:** the 1.7.0 installer was rebuilt 2026-12-22 20:01 (25.26 MiB) with the dropdown fix (`f367894`) AND the stubborn-startup fix (`86aec15`). Begin at "Next Atomic Steps" step 1 (smoke test).
 **Strict Rules:**
 - **Never sign, tag, or credit any AI** in commits, PRs, branches, READMEs, or code. Git identity is `ijioku` (`112877441+ijioku@users.noreply.github.com`).
 - **Never push directly to `main`.** Work on branch `feat/windows-desktop-app` (Pull Request #1: `https://github.com/ijioku/cyberwarden/pull/1`).
@@ -13,13 +13,14 @@ Updated 2026-12-19. Read this whole file before editing anything.
 
 ## Current State Right Now
 
-- **Branch:** `feat/windows-desktop-app` — local `HEAD` is `f367894` (**1 commit ahead of `origin`**, unpushed: dropdown expand & scrollbar fix in `desktop/index.html`, `desktop/src/main.ts`, `desktop/src/styles.css`). Rebuild the `.exe` installer if you want `f367894` bundled into `CyberWarden_1.7.0_x64-setup.exe`, and push when ready. PR #1 is open against `main`.
-- **Local untracked file:** `client-report.html` (generated demo report for Lagos Bistro / Dozen Digital — do **not** commit).
+- **Branch:** `feat/windows-desktop-app`, pushed and in sync with `origin` (includes `f367894` dropdown/scrollbar fix and `86aec15` startup fix). PR #1 is open against `main`.
+- **Local untracked files:** `gate.json` and `client-report.html` (generated demo report for Lagos Bistro / Dozen Digital — do **not** commit).
 - **Verified passing:**
   - `npm run typecheck && npm run build`: exit 0 (`dist/index.js`, `dist/action.js`, `dist/cli.cjs` all rebuilt with 285 rules).
   - `npx vitest run tests/gate/gate.test.ts tests/purple-team/purple-team-10-rounds.test.ts tests/action.test.ts tests/mcp/server.test.ts`: **50/50 passed** (6 Gate + 10 Purple Team + 28 Action + 6 MCP).
   - `npm run corpus:gate`: **11/11 attacks detected (100%)**.
   - `examples/fixed-shop` (`--web`): **Grade A (100/100, 0 findings)**.
+  - `cargo test --lib startup_tests` (in `desktop/src-tauri`): **5/5 passed**.
   - `examples/vulnerable-shop` (`--web --format gate`): **Grade D (50/100, `passed: false`, 14 blockers, 9 warnings)**.
 - **What is built (new since 2026-12-12 in `4bfda78`):**
   - **10-Round Purple Team defenses (`src/rules/purple-team.ts`, `tests/purple-team/purple-team-10-rounds.test.ts`):** 11 hardened rules with fast O(n) pre-checks (Prototype Pollution, obfuscated `eval`/`vm`, JWT `decode`/`none`, NoSQL injection, SSRF decimal/hex/IPv6 evasion, Base64 secret smuggling, Trojan Source BiDi/Unicode Tag smuggling, stealth PowerShell `-enc`/`${IFS}` hooks, disabled TLS, timing-unsafe `===`, OS command injection).
@@ -34,7 +35,7 @@ Updated 2026-12-19. Read this whole file before editing anything.
        1. **Project & File Scan:** Native Choose Folder + Choose File, `--web` toggle, minimum severity filter, embedded offline dashboard (CSP fixed so theme/PDF/JSON all work), native Export HTML & Export JSON, Windows Defender file/folder check + SHA-256 VirusTotal lookup, 0-files warning banner.
        2. **Virus & Malware Scan:** Fast Hotspot Scan (~30–60s: Downloads, Desktop, Startup, `%TEMP%`), Quick System Scan (`-ScanType 1`), Deep Full-PC Scan (`-ScanType 2`), live elapsed timer, Quarantine / Delete / Windows Defender Remediation buttons, Save PDF Report & Export AI Report (`.md`).
        3. **RAM, GPU & Cache:** Live RAM display, grouped running apps (`Memory Compression` & Windows core processes excluded), Close Selected / Close All Heavy Apps, collapsible Safe PC & Browser Cache Cleaner (Temp, Chrome, Edge, Brave, Discord) with expandable file preview before deleting.
-       4. **Privacy & Spyware:** Active remote-access detection (AnyDesk, TeamViewer, RDP, etc.) with **Stop Process** + automatic **Stop as Admin** (UAC) fallback when Windows returns `Access is denied`, active Camera/Mic check, and collapsible Windows Startup Programs list with **Disable Startup**.
+       4. **Privacy & Spyware:** Active remote-access detection (AnyDesk, TeamViewer, RDP, etc.) with **Stop Process** + automatic **Stop as Admin** (UAC) fallback when Windows returns `Access is denied`, active Camera/Mic check, and collapsible Startup Programs list covering HKCU Run, HKLM Run + Run32, both Startup folders and logon/boot Scheduled Tasks. **Disable Startup** writes Task Manager's `StartupApproved` "off" flag (or `schtasks /DISABLE`) so apps like Riot Client can't re-enable themselves; machine-wide items switch to **Disable as Admin** (UAC). `SecurityHealth` and `\Microsoft\` tasks are protected.
      - **Full-screen startup scan beam** (respects `prefers-reduced-motion`).
      - **Global Settings modal (`⚙ Settings`):** Saves Theme (synced to both app & embedded dashboard), Default Severity, `--web`, Malware Scan, Auto-open Export, Auto-check Updates, Check Now, Clear History.
      - **Built-in Auto-Updater (`@tauri-apps/plugin-updater` + `@tauri-apps/plugin-process`):** Points to `https://github.com/ijioku/cyberwarden/releases/latest/download/latest.json` (`installMode: "passive"`). Public key is in `desktop/src-tauri/tauri.conf.json`; private key is on Dozen's PC at `%USERPROFILE%\.tauri\cyberwarden.key` (NEVER commit it).
@@ -44,23 +45,21 @@ Updated 2026-12-19. Read this whole file before editing anything.
 
 ## Next Atomic Steps (In Order)
 
-1. **Smoke-test the 4-tab installer (built 2026-12-19, 25.25 MiB, bundled `cli.cjs` hash matches root `dist/cli.cjs`):**
+1. **Smoke-test the 4-tab installer (built 2026-12-22 20:01, 25.26 MiB):**
    - Run `desktop/src-tauri/target/release/bundle/nsis/CyberWarden_1.7.0_x64-setup.exe`.
-   - Verify: full-screen startup scan beam, all 4 tabs (`Project & File Scan`, `Virus & Malware Scan`, `RAM, GPU & Cache`, `Privacy & Spyware`), Virus scan buttons are no longer clipped, Chrome is grouped without `Memory Compression`, Cache Cleaner expands to preview files, and `Stop as Admin` works on elevated services like AnyDesk.
-2. **Fix stubborn startup apps like Riot Games (if still re-appearing):**
-   - Currently `collect_privacy_audit()` and `disable_startup_item()` in `desktop/src-tauri/src/lib.rs` only inspect/remove `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
-   - Extend them to also inspect (and optionally disable with UAC elevation) `HKLM\Software\Microsoft\Windows\CurrentVersion\Run` and user Startup folder / Scheduled Tasks so apps like `RiotClient` don't silently stay enabled.
-3. **One-time GitHub Secret + merge PR #1 + verify live auto-update (Dozen):**
+   - Verify: full-screen startup scan beam, all 4 tabs (`Project & File Scan`, `Virus & Malware Scan`, `RAM, GPU & Cache`, `Privacy & Spyware`), Virus scan buttons are not clipped, dropdown cards expand with scroll bars and say "Click to collapse", Chrome is grouped without `Memory Compression`, Cache Cleaner previews files, `Stop as Admin` works on AnyDesk.
+   - Startup list: shows a "where" label per item (registry / Startup folder / Scheduled Task); an HKLM item (e.g. `RtkAudUService` or `HPNotifications`) turns into **Disable as Admin** and works after UAC; after a reboot the disabled item stays off (also shows "Disabled" in Task Manager > Startup apps).
+2. **One-time GitHub Secret + merge PR #1 + verify live auto-update (Dozen):**
    - Copy `%USERPROFILE%\.tauri\cyberwarden.key` to GitHub secret `TAURI_SIGNING_PRIVATE_KEY` at `https://github.com/ijioku/cyberwarden/settings/secrets/actions`.
    - Merge PR #1 (`https://github.com/ijioku/cyberwarden/pull/1`).
    - Bump version to `1.7.1` (in `package.json`, `desktop/package.json`, `desktop/src-tauri/Cargo.toml`, `desktop/src-tauri/tauri.conf.json`) and push tag `v1.7.1` so GitHub Actions publishes `latest.json` + signed `.exe` and Dozen can verify one-click in-app auto-updating.
-4. **Connect to Arizen Desktop & Oriana (`C:\dev\orikella`):**
+3. **Connect to Arizen Desktop & Oriana (`C:\dev\orikella`):**
    - Paste `integrations/arizen/mcp-connector.json` into **Arizen → Settings → Connectors → Import JSON** and copy `skills/cyberwarden-security-scan/SKILL.md` into **Settings → Skills**.
    - Optionally wire `integrations/arizen/origuard_tool.py` into `C:\dev\orikella\v15.2` with `.zen` rules (`never_do: cyberwarden_scan = allow`, `never_do: cyberwarden_fix = ask`).
-5. **Optional — Cancel Scan button & Incremental Deep Scan Cache:**
+4. **Optional — Cancel Scan button & Incremental Deep Scan Cache:**
    - Store the active `MpCmdRun.exe` child PID in Tauri state in `desktop/src-tauri/src/lib.rs` and add a **Cancel Scan** button to the Virus & Malware tab.
    - Add a local incremental scan cache (path + size + mtime) to make repeat Deep Full-PC Scans 5x–10x faster.
-6. **Optional — Separate Standalone PC Guard App (New Repo `C:\dev\cyberwarden-guard`):**
+5. **Optional — Separate Standalone PC Guard App (New Repo `C:\dev\cyberwarden-guard`):**
    - Spin out the Full-PC Virus, Spyware ("Who's Watching Me?"), RAM/GPU Booster, and Safe Cache Cleaner into its own standalone Windows `.exe` app (personal use first, potential standalone product + CyberWarden Pro bundle). Start in a dedicated repo after PR #1 merges.
 
 ---
@@ -80,6 +79,7 @@ Updated 2026-12-19. Read this whole file before editing anything.
 - **PR #1:** `https://github.com/ijioku/cyberwarden/pull/1` (branch `feat/windows-desktop-app`)
 - **Arizen / Oriana repo:** `C:\dev\orikella` (`https://github.com/ijioku/arizen`, private)
 - **Root verify:** `npm run typecheck && npm run build && npm run corpus:gate && npx vitest run tests/gate/gate.test.ts tests/purple-team/purple-team-10-rounds.test.ts tests/mcp/server.test.ts tests/action.test.ts`
+- **Desktop Rust tests:** `cd desktop/src-tauri; cargo test --lib startup_tests`
 - **Desktop typecheck:** `npx --prefix desktop tsc --noEmit`
 - **Desktop `.exe` build:** `npm --prefix desktop run tauri -- build`
 - **Installer output:** `desktop/src-tauri/target/release/bundle/nsis/CyberWarden_1.7.0_x64-setup.exe`
