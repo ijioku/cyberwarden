@@ -52,6 +52,12 @@ struct PrivacyItem {
     detail: String,
     risk: String,
     pid: Option<u32>,
+    // For startup programs only: which place it starts from (hkcu-run, hklm-run, hklm-run32, user-folder, common-folder, task).
+    source: Option<String>,
+    // For startup programs only: a plain-English label for that place, shown to the user.
+    location: Option<String>,
+    // For scheduled tasks only: the full task path (folder + name) needed to disable it.
+    target: Option<String>,
 }
 
 // One grouped running user app shown in the RAM & GPU Booster.
@@ -334,18 +340,74 @@ foreach ($sensor in @('webcam','microphone')) {
   }
 }
 
-# 3. List user-level startup entries (common spyware persistence location).
-$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-if (Test-Path $runKey) {
-  $runProps = Get-ItemProperty $runKey
-  $runProps.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | Select-Object -First 25 | ForEach-Object {
-    $items += [pscustomobject]@{
-      category = 'Startup Program'
-      name = $_.Name
-      detail = [string]$_.Value
-      risk = 'info'
-      pid = $null
+# 3. List every common startup location (spyware and stubborn apps like Riot Client hide in several of them).
+# Windows (and Task Manager) mark a startup item as switched off with a flag under these StartupApproved keys.
+$approvedUser = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved'
+$approvedAll = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved'
+# Returns true when the StartupApproved flag says this item is already switched off (odd first byte = disabled).
+function Test-StartupOff($approvedKey, $valueName) {
+  $flag = (Get-ItemProperty -Path $approvedKey -Name $valueName -ErrorAction SilentlyContinue).$valueName
+  if ($flag -is [byte[]] -and $flag.Length -gt 0) { return (($flag[0] -band 1) -eq 1) }
+  return $false
+}
+# Adds one startup item to the results list.
+function Add-Startup($name, $detail, $source, $location, $target) {
+  $script:items += [pscustomobject]@{
+    category = 'Startup Program'
+    name = $name
+    detail = $detail
+    risk = 'info'
+    pid = $null
+    source = $source
+    location = $location
+    target = $target
+  }
+}
+
+# 3a. Registry Run keys: this user, all users (64-bit), and all users (32-bit apps).
+$runSources = @(
+  @{ key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'; approved = "$approvedUser\Run"; source = 'hkcu-run'; location = 'Registry: this user (HKCU Run)' },
+  @{ key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'; approved = "$approvedAll\Run"; source = 'hklm-run'; location = 'Registry: all users (HKLM Run) - needs Admin' },
+  @{ key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run'; approved = "$approvedAll\Run32"; source = 'hklm-run32'; location = 'Registry: all users, 32-bit (HKLM Run32) - needs Admin' }
+)
+foreach ($rs in $runSources) {
+  if (Test-Path $rs.key) {
+    # Read every value in the Run key, skipping PowerShell's own helper properties.
+    (Get-ItemProperty $rs.key).PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | ForEach-Object {
+      # Only show items that are still switched on.
+      if (-not (Test-StartupOff $rs.approved $_.Name)) {
+        Add-Startup $_.Name ([string]$_.Value) $rs.source $rs.location $null
+      }
     }
+  }
+}
+
+# 3b. Startup folders: this user's folder and the all-users folder (shortcuts placed there launch at sign-in).
+$folderSources = @(
+  @{ path = [Environment]::GetFolderPath('Startup'); approved = "$approvedUser\StartupFolder"; source = 'user-folder'; location = 'Startup folder: this user' },
+  @{ path = [Environment]::GetFolderPath('CommonStartup'); approved = "$approvedAll\StartupFolder"; source = 'common-folder'; location = 'Startup folder: all users - needs Admin' }
+)
+foreach ($fs in $folderSources) {
+  if ($fs.path -and (Test-Path $fs.path)) {
+    # List files in the folder, ignoring Windows' hidden desktop.ini.
+    Get-ChildItem -Path $fs.path -File | Where-Object { $_.Name -ne 'desktop.ini' } | ForEach-Object {
+      # Only show shortcuts that are still switched on.
+      if (-not (Test-StartupOff $fs.approved $_.Name)) {
+        Add-Startup $_.Name $_.FullName $fs.source $fs.location $null
+      }
+    }
+  }
+}
+
+# 3c. Scheduled Tasks that start at sign-in or boot (skipping Windows' own tasks under \Microsoft\).
+Get-ScheduledTask | Where-Object { $_.State -ne 'Disabled' -and $_.TaskPath -notlike '\Microsoft\*' } | ForEach-Object {
+  # Collect the trigger types of this task (logon = at sign-in, boot = when Windows starts).
+  $triggerTypes = @($_.Triggers | ForEach-Object { $_.CimClass.CimClassName })
+  if ($triggerTypes -contains 'MSFT_TaskLogonTrigger' -or $triggerTypes -contains 'MSFT_TaskBootTrigger') {
+    # Show the program the task runs so the user knows what it is.
+    $action = @($_.Actions | Select-Object -First 1)
+    $cmdText = if ($action -and $action[0].Execute) { "$($action[0].Execute) $($action[0].Arguments)".Trim() } else { 'Scheduled task' }
+    Add-Startup $_.TaskName $cmdText 'task' 'Scheduled Task (runs at sign-in or boot)' ($_.TaskPath + $_.TaskName)
   }
 }
 
@@ -371,6 +433,12 @@ $items | ConvertTo-Json -Depth 4 -Compress
             detail: item["detail"].as_str().unwrap_or("").to_string(),
             risk: item["risk"].as_str().unwrap_or("info").to_string(),
             pid: item["pid"].as_u64().map(|p| p as u32),
+            // Copy the startup location id, if the item has one.
+            source: item["source"].as_str().map(|s| s.to_string()),
+            // Copy the plain-English startup location label, if any.
+            location: item["location"].as_str().map(|s| s.to_string()),
+            // Copy the scheduled task path, if any.
+            target: item["target"].as_str().map(|s| s.to_string()),
         })
         .collect()
 }
@@ -824,30 +892,151 @@ async fn kill_processes(pids: Vec<u32>, elevate: Option<bool>) -> Result<String,
     .map_err(|e| format!("Process closer failed: {e}"))?
 }
 
-// Remove a user-confirmed startup entry from HKCU\...\Run so it no longer auto-launches with Windows.
+// The 12-byte "switched off" flag Windows and Task Manager write under StartupApproved (first byte 03 = disabled).
+const STARTUP_OFF_FLAG: &str = "030000000000000000000000";
+
+// Reject names with quotes, shell symbols or control characters so they can never break out of a command line.
+fn safe_startup_text(text: &str) -> bool {
+    // Must have text, and stay under the normal Windows path length.
+    !text.is_empty()
+        && text.len() <= 260
+        // No characters that could end a quoted argument or start a new command.
+        && !text
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '"' | '\'' | '`' | '$' | ';' | '|' | '&' | '<' | '>' | '%'))
+}
+
+// Work out which program and arguments switch off one startup item, without running anything yet.
+// Returns (program, arguments, whether this place normally needs Administrator rights).
+fn startup_disable_plan(
+    name: &str,
+    source: &str,
+    target: Option<&str>,
+) -> Result<(String, Vec<String>, bool), String> {
+    // Pick the StartupApproved key for registry/folder items, and whether that key is machine-wide (needs Admin).
+    let approved = match source {
+        // This user's Run key: flag lives under HKCU, no Admin needed.
+        "hkcu-run" => Some((r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", false)),
+        // This user's Startup folder: flag lives under HKCU, no Admin needed.
+        "user-folder" => Some((r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder", false)),
+        // All-users Run key (64-bit apps): flag lives under HKLM, needs Admin.
+        "hklm-run" => Some((r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", true)),
+        // All-users Run key (32-bit apps): flag lives under HKLM Run32, needs Admin.
+        "hklm-run32" => Some((r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run32", true)),
+        // All-users Startup folder: flag lives under HKLM, needs Admin.
+        "common-folder" => Some((r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder", true)),
+        // Scheduled tasks are handled below.
+        "task" => None,
+        // Anything else is refused.
+        other => return Err(format!("Unknown startup location '{other}'.")),
+    };
+
+    // Registry and folder items: write the "switched off" flag (Windows keeps it even if the app re-adds its Run entry).
+    if let Some((key, needs_admin)) = approved {
+        // Refuse unsafe names before building the command.
+        if !safe_startup_text(name) {
+            return Err("This startup item name has unusual characters; disable it from Task Manager instead.".into());
+        }
+        // reg add <key> /v <name> /t REG_BINARY /d <flag> /f
+        let args = vec![
+            "add".to_string(),
+            key.to_string(),
+            "/v".to_string(),
+            name.to_string(),
+            "/t".to_string(),
+            "REG_BINARY".to_string(),
+            "/d".to_string(),
+            STARTUP_OFF_FLAG.to_string(),
+            "/f".to_string(),
+        ];
+        return Ok(("reg".to_string(), args, needs_admin));
+    }
+
+    // Scheduled task: needs its full path (folder + name), which must start with a backslash.
+    let task_path = target.unwrap_or("").trim();
+    if !task_path.starts_with('\\') || !safe_startup_text(task_path) {
+        return Err("Missing or unsafe scheduled task path.".into());
+    }
+    // Never touch Windows' own tasks.
+    if task_path.to_ascii_lowercase().starts_with(r"\microsoft\") {
+        return Err("Windows system tasks are protected and cannot be disabled here.".into());
+    }
+    // schtasks /Change /TN <path> /DISABLE (many app tasks need Admin, so allow the UAC fallback).
+    let args = vec![
+        "/Change".to_string(),
+        "/TN".to_string(),
+        task_path.to_string(),
+        "/DISABLE".to_string(),
+    ];
+    Ok(("schtasks".to_string(), args, true))
+}
+
+// Turn a list of arguments into one command-line string, quoting any that contain spaces or backslash paths.
+fn join_args_for_elevation(args: &[String]) -> String {
+    args.iter()
+        // Wrap arguments with spaces or backslashes in double quotes (already checked to contain no quotes).
+        .map(|a| if a.contains(' ') || a.contains('\\') { format!("\"{a}\"") } else { a.clone() })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+// Switch off a user-confirmed startup item in any common place (Run keys, Startup folders, Scheduled Tasks).
+// Uses the same StartupApproved flag as Task Manager, so stubborn apps like Riot Client can't silently re-enable themselves.
 #[tauri::command]
-fn disable_startup_item(name: String) -> Result<String, String> {
-    let trimmed = name.trim();
-    if trimmed.is_empty() {
-        return Err("Missing startup item name.".into());
-    }
-    let mut cmd = Command::new("reg");
-    cmd.args([
-        "delete",
-        r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-        "/v",
-        trimmed,
-        "/f",
-    ]);
-    hide_window(&mut cmd);
-    let out = cmd
-        .output()
-        .map_err(|e| format!("Could not update Windows Registry: {e}"))?;
-    if out.status.success() {
-        Ok(format!("Disabled startup entry: {trimmed}"))
-    } else {
-        Err(format!("Could not disable startup entry '{trimmed}' (it may already be removed)."))
-    }
+async fn disable_startup_item(
+    name: String,
+    source: Option<String>,
+    target: Option<String>,
+    elevate: Option<bool>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        // Clean up the name and default to the old HKCU Run location for older callers.
+        let trimmed = name.trim().to_string();
+        if trimmed.is_empty() {
+            return Err("Missing startup item name.".to_string());
+        }
+        let source = source.unwrap_or_else(|| "hkcu-run".to_string());
+        // Build the exact command that will switch this item off.
+        let (program, args, needs_admin) = startup_disable_plan(&trimmed, &source, target.as_deref())?;
+
+        // Admin path: ask Windows (UAC) to run the same command with Administrator rights.
+        if elevate == Some(true) {
+            let arg_line = join_args_for_elevation(&args);
+            // Start the command elevated, wait for it, and pass its exit code back.
+            let ps = format!(
+                "$p = Start-Process -FilePath '{program}.exe' -ArgumentList '{arg_line}' -Verb RunAs -Wait -PassThru -WindowStyle Hidden; exit $p.ExitCode"
+            );
+            let mut cmd = Command::new("powershell");
+            cmd.args(["-NoProfile", "-NonInteractive", "-Command", &ps]);
+            hide_window(&mut cmd);
+            let out = cmd.output().map_err(|e| format!("Could not ask Windows for Admin permission: {e}"))?;
+            // Exit code 0 means the elevated command worked.
+            if out.status.success() {
+                return Ok(format!("Disabled startup item (as Admin): {trimmed}"));
+            }
+            return Err("Admin disable was cancelled or denied.".to_string());
+        }
+
+        // Normal path: run the command directly (no shell, so arguments can't be misread).
+        let mut cmd = Command::new(&program);
+        cmd.args(&args);
+        hide_window(&mut cmd);
+        let out = cmd
+            .output()
+            .map_err(|e| format!("Could not update Windows startup settings: {e}"))?;
+        if out.status.success() {
+            return Ok(format!("Disabled startup item: {trimmed}"));
+        }
+        // Machine-wide places fail without Admin: tell the app to offer the "Disable as Admin" button.
+        if needs_admin {
+            return Err(format!(
+                "ACCESS_DENIED: '{trimmed}' starts for all users, so Windows needs Administrator permission. Click 'Disable as Admin'."
+            ));
+        }
+        Err(format!("Could not disable startup item '{trimmed}' (it may already be removed)."))
+    })
+    .await
+    .map_err(|e| format!("Startup disabler failed: {e}"))?
 }
 
 // Move a flagged file into CyberWarden's non-executable quarantine folder (or delete if requested).
@@ -1087,4 +1276,60 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running CyberWarden Desktop");
+}
+
+// Unit tests for the startup-disable command builder (no registry or tasks are touched).
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    // HKCU Run items get the Task Manager "off" flag under HKCU StartupApproved, without needing Admin.
+    #[test]
+    fn hkcu_run_writes_user_flag() {
+        let (prog, args, admin) = startup_disable_plan("RiotClient", "hkcu-run", None).unwrap();
+        assert_eq!(prog, "reg");
+        assert!(args[1].starts_with(r"HKCU\") && args[1].ends_with(r"StartupApproved\Run"));
+        assert!(args.contains(&STARTUP_OFF_FLAG.to_string()));
+        assert!(!admin);
+    }
+
+    // HKLM Run and Run32 items write the flag under HKLM and are marked as needing Admin.
+    #[test]
+    fn hklm_sources_need_admin() {
+        let (_, args, admin) = startup_disable_plan("Riot Client", "hklm-run", None).unwrap();
+        assert!(args[1].starts_with(r"HKLM\") && args[1].ends_with(r"StartupApproved\Run"));
+        assert!(admin);
+        let (_, args32, _) = startup_disable_plan("Riot Client", "hklm-run32", None).unwrap();
+        assert!(args32[1].ends_with(r"StartupApproved\Run32"));
+        let (_, argsf, adminf) = startup_disable_plan("Riot.lnk", "common-folder", None).unwrap();
+        assert!(argsf[1].ends_with(r"StartupApproved\StartupFolder") && adminf);
+    }
+
+    // Scheduled tasks are disabled with schtasks, and Windows' own tasks are protected.
+    #[test]
+    fn tasks_use_schtasks_and_protect_windows_tasks() {
+        let (prog, args, _) = startup_disable_plan("RiotUpdater", "task", Some(r"\RiotUpdater")).unwrap();
+        assert_eq!(prog, "schtasks");
+        assert_eq!(args, vec!["/Change", "/TN", r"\RiotUpdater", "/DISABLE"]);
+        assert!(startup_disable_plan("x", "task", Some(r"\Microsoft\Windows\Defrag\ScheduledDefrag")).is_err());
+        assert!(startup_disable_plan("x", "task", None).is_err());
+    }
+
+    // Names that could break out of a command line, and unknown locations, are refused.
+    #[test]
+    fn unsafe_input_is_refused() {
+        assert!(startup_disable_plan("evil' ; calc", "hkcu-run", None).is_err());
+        assert!(startup_disable_plan("a\"b", "hklm-run", None).is_err());
+        assert!(startup_disable_plan("ok", "hkcu-runonce", None).is_err());
+        assert!(startup_disable_plan("ok", "task", Some(r"\a$(calc)")).is_err());
+    }
+
+    // Elevated command lines quote paths and names with spaces.
+    #[test]
+    fn elevation_args_are_quoted() {
+        let (_, args, _) = startup_disable_plan("Riot Client", "hklm-run", None).unwrap();
+        let line = join_args_for_elevation(&args);
+        assert!(line.contains("\"Riot Client\""));
+        assert!(line.contains(r#""HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run""#));
+    }
 }

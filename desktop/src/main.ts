@@ -45,7 +45,16 @@ interface PrivacyItem {
   detail: string;
   risk: string;
   pid: number | null;
+  // Startup programs only: which place it starts from (hkcu-run, hklm-run, hklm-run32, user-folder, common-folder, task).
+  source?: string | null;
+  // Startup programs only: plain-English label for that place.
+  location?: string | null;
+  // Scheduled tasks only: full task path needed to disable it.
+  target?: string | null;
 }
+
+// Startup items that keep Windows itself safe, so CyberWarden never offers to switch them off.
+const PROTECTED_STARTUP = new Set(["securityhealth"]);
 
 interface HeavyProcess {
   pids: number[];
@@ -875,7 +884,8 @@ function renderSnapshot(snap: SystemSnapshot): void {
   if (startups.length === 0) {
     const ok = document.createElement("div");
     ok.className = "sys-item";
-    ok.textContent = "No user-level startup entries found.";
+    // Shown when no startup items are switched on in any checked place.
+    ok.textContent = "No startup entries found (registry, Startup folders and Scheduled Tasks checked).";
     startupList.appendChild(ok);
   } else {
     for (const item of startups) {
@@ -888,26 +898,57 @@ function renderSnapshot(snap: SystemSnapshot): void {
       const detail = document.createElement("code");
       detail.textContent = item.detail;
       meta.appendChild(title);
+      // Show where the item starts from (registry, Startup folder or Scheduled Task) as safe plain text.
+      if (item.location) {
+        const where = document.createElement("small");
+        where.textContent = item.location;
+        meta.appendChild(where);
+      }
       meta.appendChild(detail);
       row.appendChild(meta);
+
+      // Windows Security's own tray item is protected: show it, but never offer to disable it.
+      if (PROTECTED_STARTUP.has(item.name.toLowerCase())) {
+        const note = document.createElement("small");
+        note.textContent = "Windows Security (keep on)";
+        row.appendChild(note);
+        startupList.appendChild(row);
+        continue;
+      }
 
       const disBtn = document.createElement("button");
       disBtn.type = "button";
       disBtn.className = "btn secondary";
       disBtn.textContent = "Disable Startup";
-      disBtn.addEventListener("click", async () => {
-        if (!window.confirm(`Stop "${item.name}" from launching when Windows starts?`)) return;
+      // Arguments that tell the backend exactly which startup place to switch off.
+      const disableArgs = { name: item.name, source: item.source ?? "hkcu-run", target: item.target ?? null };
+      // Ask the backend to switch the item off, optionally with Windows Admin permission (UAC prompt).
+      const runDisable = async (elevate: boolean): Promise<void> => {
         disBtn.disabled = true;
-        disBtn.textContent = "Disabling...";
+        disBtn.textContent = elevate ? "Asking Windows..." : "Disabling...";
         try {
-          const msg = await invoke<string>("disable_startup_item", { name: item.name });
-          setStatus(privacyStatusBar, `${msg}. (Note: if ${item.name} is still open in your tray, close it too so it doesn't re-add itself.)`);
+          const msg = await invoke<string>("disable_startup_item", { ...disableArgs, elevate });
+          setStatus(privacyStatusBar, `${msg}. (Note: if ${item.name} is still open in your tray, close it too.)`);
           row.remove();
         } catch (err) {
-          setStatus(privacyStatusBar, String(err), true);
+          const errStr = String(err);
+          // Machine-wide items need Admin: turn the button into "Disable as Admin" instead of failing.
+          if (!elevate && errStr.includes("ACCESS_DENIED")) {
+            setStatus(privacyStatusBar, `${item.name} starts for all users, so Windows needs Admin permission. Click "Disable as Admin".`, true);
+            disBtn.textContent = "Disable as Admin";
+            disBtn.dataset.elevate = "true";
+          } else {
+            setStatus(privacyStatusBar, errStr, true);
+            disBtn.textContent = elevate ? "Disable as Admin" : "Disable Startup";
+          }
           disBtn.disabled = false;
-          disBtn.textContent = "Disable Startup";
         }
+      };
+      disBtn.addEventListener("click", async () => {
+        // Admin mode was switched on by an earlier "Access denied" answer.
+        const elevate = disBtn.dataset.elevate === "true";
+        if (!elevate && !window.confirm(`Stop "${item.name}" from launching when Windows starts?`)) return;
+        await runDisable(elevate);
       });
       row.appendChild(disBtn);
       startupList.appendChild(row);
