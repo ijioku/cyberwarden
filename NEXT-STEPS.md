@@ -13,7 +13,7 @@ Updated 2026-12-19. Read this whole file before editing anything.
 
 ## Current State Right Now
 
-- **Branch:** `feat/windows-desktop-app` at commit `4bfda78` (in sync with `origin/feat/windows-desktop-app`; PR #1 open against `main`).
+- **Branch:** `feat/windows-desktop-app` — local `HEAD` is `f367894` (**1 commit ahead of `origin`**, unpushed: dropdown expand & scrollbar fix in `desktop/index.html`, `desktop/src/main.ts`, `desktop/src/styles.css`). Rebuild the `.exe` installer if you want `f367894` bundled into `CyberWarden_1.7.0_x64-setup.exe`, and push when ready. PR #1 is open against `main`.
 - **Local untracked file:** `client-report.html` (generated demo report for Lagos Bistro / Dozen Digital — do **not** commit).
 - **Verified passing:**
   - `npm run typecheck && npm run build`: exit 0 (`dist/index.js`, `dist/action.js`, `dist/cli.cjs` all rebuilt with 285 rules).
