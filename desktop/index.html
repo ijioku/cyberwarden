@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CyberWarden</title>
+  <link rel="stylesheet" href="/src/styles.css" />
+</head>
+<body>
+  <div class="fullscreen-scan-beam" aria-hidden="true"></div>
+
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo" aria-hidden="true">🛡️</div>
+        <div>
+          <h1>CyberWarden</h1>
+          <p class="subtitle" id="appVersion">Offline security, antivirus, RAM &amp; privacy guard</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="theme-switch" role="group" aria-label="Theme">
+          <button type="button" data-theme-choice="system" aria-pressed="true">System</button>
+          <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
+          <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
+        </div>
+        <button type="button" id="settingsBtn" class="btn secondary" title="Global Settings">⚙ Settings</button>
+      </div>
+    </header>
+
+    <div id="updateBanner" class="update-banner hidden" role="status" aria-live="polite">
+      <div class="update-copy">
+        <strong id="updateTitle">Update available</strong>
+        <span id="updateMessage">A newer version of CyberWarden is ready to install.</span>
+      </div>
+      <div class="update-actions">
+        <button type="button" id="installUpdateBtn" class="btn primary">Download &amp; Install</button>
+        <button type="button" id="dismissUpdateBtn" class="btn secondary">Later</button>
+      </div>
+    </div>
+
+    <nav class="mode-tabs" role="tablist" aria-label="Sections">
+      <button type="button" id="tabProjectBtn" class="mode-tab active" role="tab" aria-selected="true">
+        📁 Project &amp; File Scan
+      </button>
+      <button type="button" id="tabVirusBtn" class="mode-tab" role="tab" aria-selected="false">
+        🦠 Virus &amp; Malware Scan
+      </button>
+      <button type="button" id="tabRamBtn" class="mode-tab" role="tab" aria-selected="false">
+        🚀 RAM, GPU &amp; Cache
+      </button>
+      <button type="button" id="tabPrivacyBtn" class="mode-tab" role="tab" aria-selected="false">
+        👁️ Privacy &amp; Spyware
+      </button>
+    </nav>
+
+    <!-- TAB 1: PROJECT & FILE SCAN -->
+    <div id="projectView" class="mode-view">
+      <section class="scanner-card">
+        <div class="picker-row">
+          <label class="field-label" for="targetInput">Project folder or single file to scan</label>
+          <div class="picker-controls">
+            <input
+              id="targetInput"
+              type="text"
+              placeholder="Pick a project folder (e.g. C:\dev\my-website) or any single file"
+              autocomplete="off"
+            />
+            <button type="button" id="browseFolderBtn" class="btn secondary">Choose Folder</button>
+            <button type="button" id="browseFileBtn" class="btn secondary">Choose File</button>
+            <button type="button" id="scanBtn" class="btn primary">Run Security Scan</button>
+          </div>
+        </div>
+
+        <div class="options-row">
+          <div class="toggle-group">
+            <label class="toggle">
+              <input id="webToggle" type="checkbox" checked />
+              <span>Scan website &amp; app code (<code>--web</code>)</span>
+            </label>
+            <label class="toggle">
+              <input id="malwareToggle" type="checkbox" checked />
+              <span>Virus &amp; malware check (Windows Defender)</span>
+            </label>
+          </div>
+
+          <label class="severity-field" title="Only show problems at or above this urgency level">
+            <span>Minimum severity</span>
+            <select id="severitySelect">
+              <option value="info">Info (everything)</option>
+              <option value="low" selected>Low &amp; above</option>
+              <option value="medium">Medium &amp; above</option>
+              <option value="high">High &amp; Critical</option>
+              <option value="critical">Critical only</option>
+            </select>
+          </label>
+        </div>
+
+        <div id="recentWrap" class="recent-row hidden">
+          <span class="recent-label">Recent:</span>
+          <div id="recentList" class="recent-chips"></div>
+        </div>
+
+        <div id="statusBar" class="status-bar" role="status" aria-live="polite">
+          Pick a folder or file and click <strong>Run Security Scan</strong>. Runs locally on your PC.
+        </div>
+      </section>
+
+      <div id="emptyScanNotice" class="notice-banner hidden">
+        <strong>0 scannable code/config files found here.</strong>
+        If you picked a subfolder like <code>.vscode</code> or an empty folder, pick your main project folder instead.
+      </div>
+
+      <section id="resultHeader" class="result-bar hidden">
+        <div class="grade-group">
+          <div id="gradeBadge" class="grade-badge">A</div>
+          <div>
+            <div class="score-line">
+              <strong id="scoreValue">100</strong><span>/100</span>
+              <span class="dot">•</span>
+              <span id="filesScanned">0 files scanned</span>
+            </div>
+            <div class="chips" id="severityChips"></div>
+            <div class="malware-line" id="malwareLine"></div>
+          </div>
+        </div>
+
+        <div class="result-actions">
+          <button type="button" id="vtBtn" class="btn secondary hidden">Check Hash on VirusTotal</button>
+          <button type="button" id="exportJsonBtn" class="btn secondary">Export JSON</button>
+          <button type="button" id="exportHtmlBtn" class="btn secondary">Export Offline HTML</button>
+        </div>
+      </section>
+
+      <main class="report-stage">
+        <div id="emptyState" class="empty-state">
+          <h2>Ready to inspect your project or file</h2>
+          <p>
+            CyberWarden checks <strong>274 code &amp; AI-setup security rules</strong> (leaked API keys,
+            SQL injection, XSS, risky hooks, MCP servers, prompt injection) plus a real
+            <strong>Windows Defender malware &amp; virus scan</strong>.
+          </p>
+        </div>
+
+        <iframe
+          id="dashboardFrame"
+          class="dashboard-frame hidden"
+          title="CyberWarden Interactive Report"
+          sandbox="allow-scripts allow-same-origin allow-modals allow-downloads"
+        ></iframe>
+      </main>
+    </div>
+
+    <!-- TAB 2: FULL SYSTEM VIRUS & MALWARE SCAN -->
+    <div id="virusView" class="mode-view hidden">
+      <section class="scanner-card">
+        <div class="system-hero">
+          <div>
+            <h2 class="system-title">Windows Virus &amp; Malware Scanner</h2>
+            <p class="subtitle">
+              Runs Microsoft Windows Defender's real antivirus engine across your system and lets you quarantine or delete threats.
+            </p>
+          </div>
+          <div class="system-actions">
+            <button type="button" id="hotspotSysScanBtn" class="btn primary">⚡ Fast Hotspot Scan (~30–60s)</button>
+            <button type="button" id="quickSysScanBtn" class="btn secondary">🛡️ Quick System Scan</button>
+            <button type="button" id="fullSysScanBtn" class="btn secondary">🔬 Deep Full-PC Scan</button>
+          </div>
+        </div>
+
+        <div class="system-bar-row">
+          <div id="virusStatusBar" class="status-bar" role="status" aria-live="polite">
+            Choose a scan speed above. <strong>Fast Hotspot Scan</strong> checks Downloads, Desktop, Startup, and Temp in ~30–60s.
+          </div>
+          <div class="system-export-actions">
+            <button type="button" id="exportSysPdfBtn" class="btn secondary">📄 Save PDF Report</button>
+            <button type="button" id="exportSysAiBtn" class="btn secondary">🤖 Export AI Report (.md)</button>
+          </div>
+        </div>
+      </section>
+
+      <div class="system-grid">
+        <section class="sys-card">
+          <div class="sys-card-head">
+            <h3>🦠 Scan Results &amp; Threat Removal</h3>
+            <button type="button" id="remediateAllBtn" class="btn danger hidden">🛡️ Quarantine &amp; Remove All Threats</button>
+          </div>
+          <p id="defenderSummary" class="sys-summary">No system virus scan run yet in this session. Click one of the three scan buttons above to start.</p>
+          <div id="threatList" class="sys-list"></div>
+        </section>
+      </div>
+    </div>
+
+    <!-- TAB 3: RAM, GPU & CACHE CLEANER -->
+    <div id="ramView" class="mode-view hidden">
+      <section class="scanner-card">
+        <div class="system-hero">
+          <div>
+            <h2 class="system-title">RAM, GPU Booster &amp; Safe Cache Cleaner</h2>
+            <p class="subtitle" id="ramSummary">Checking live RAM usage and cleanable caches...</p>
+          </div>
+          <div class="system-actions">
+            <button type="button" id="refreshRamBtn" class="btn secondary">↻ Refresh</button>
+            <button type="button" id="killSelectedBtn" class="btn secondary">Close Selected</button>
+            <button type="button" id="killHeavyBtn" class="btn danger">⚡ Close All Heavy Apps (Free RAM &amp; GPU)</button>
+          </div>
+        </div>
+        <div id="ramStatusBar" class="status-bar" role="status" aria-live="polite">
+          Windows system processes and CyberWarden are always protected.
+        </div>
+      </section>
+
+      <div class="system-grid">
+        <details class="sys-card dropdown-card" open>
+          <summary class="dropdown-summary">
+            <span class="dropdown-title">🚀 Running Heavy Apps (Grouped by App)</span>
+            <span class="dropdown-hint" id="procCountHint">Loading apps</span>
+          </summary>
+          <div id="processList" class="sys-list dropdown-body"></div>
+        </details>
+
+        <details class="sys-card dropdown-card">
+          <summary class="dropdown-summary">
+            <span class="dropdown-title">🧹 Safe PC &amp; Browser Cache Cleaner (Preview Before Deleting)</span>
+            <span class="dropdown-hint" id="cacheSummaryHint">Preview files before deleting</span>
+          </summary>
+          <div class="dropdown-body">
+            <div class="sys-card-head">
+              <p id="cacheSummary" class="sys-summary">Keeps all logins, passwords, and bookmarks untouched.</p>
+              <button type="button" id="cleanSelectedCachesBtn" class="btn primary">Clean Selected Caches</button>
+            </div>
+            <div id="cacheList" class="sys-list"></div>
+          </div>
+        </details>
+      </div>
+    </div>
+
+    <!-- TAB 4: PRIVACY & SPYWARE CHECK -->
+    <div id="privacyView" class="mode-view hidden">
+      <section class="scanner-card">
+        <div class="system-hero">
+          <div>
+            <h2 class="system-title">Privacy &amp; Spyware Check ("Who's Watching Me?")</h2>
+            <p class="subtitle">
+              Detects active remote-control tools (AnyDesk, TeamViewer, RDP), apps currently using your camera/mic, and Windows startup programs.
+            </p>
+          </div>
+          <div class="system-actions">
+            <button type="button" id="refreshPrivacyBtn" class="btn primary">↻ Scan Privacy &amp; Startup Now</button>
+          </div>
+        </div>
+        <div id="privacyStatusBar" class="status-bar" role="status" aria-live="polite">
+          Click <strong>Stop Process</strong> on any remote-access tool you didn't start, or disable unwanted startup apps.
+        </div>
+      </section>
+
+      <div class="system-grid">
+        <section class="sys-card">
+          <div class="sys-card-head">
+            <h3>🚨 Active Remote Access, Camera &amp; Microphone</h3>
+          </div>
+          <div id="activeSpywareList" class="sys-list"></div>
+        </section>
+
+        <details class="sys-card dropdown-card">
+          <summary class="dropdown-summary">
+            <span class="dropdown-title">⚙️ Windows Startup Programs</span>
+            <span class="dropdown-hint" id="startupCountHint">Loading startup items</span>
+          </summary>
+          <div id="startupList" class="sys-list dropdown-body"></div>
+        </details>
+      </div>
+    </div>
+  </div>
+
+  <!-- GLOBAL SETTINGS MODAL -->
+  <div id="settingsOverlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="settingsTitle">Global Settings</h2>
+        <button type="button" id="closeSettingsBtn" class="btn secondary">Close</button>
+      </div>
+      <p class="modal-note">All settings save automatically and apply every time you open CyberWarden.</p>
+
+      <div class="settings-list">
+        <label class="setting-row">
+          <div>
+            <strong>Appearance Theme</strong>
+            <span>Applies to both CyberWarden and the embedded report dashboard.</span>
+          </div>
+          <select id="settingTheme">
+            <option value="system">System (Match Windows)</option>
+            <option value="dark">Dark</option>
+            <option value="light">Light</option>
+          </select>
+        </label>
+
+        <label class="setting-row">
+          <div>
+            <strong>Default Minimum Severity</strong>
+            <span>Controls which alert levels appear in code scan results by default.</span>
+          </div>
+          <select id="settingSeverity">
+            <option value="info">Info (everything)</option>
+            <option value="low">Low &amp; above</option>
+            <option value="medium">Medium &amp; above</option>
+            <option value="high">High &amp; Critical</option>
+            <option value="critical">Critical only</option>
+          </select>
+        </label>
+
+        <label class="setting-row">
+          <div>
+            <strong>Scan Website &amp; App Code (<code>--web</code>)</strong>
+            <span>Check JavaScript, TypeScript, HTML, Python, and backend files by default.</span>
+          </div>
+          <input id="settingWeb" type="checkbox" />
+        </label>
+
+        <label class="setting-row">
+          <div>
+            <strong>Windows Defender Virus &amp; Malware Scan</strong>
+            <span>Run a read-only Windows Defender check on every scanned file or folder.</span>
+          </div>
+          <input id="settingMalware" type="checkbox" />
+        </label>
+
+        <label class="setting-row">
+          <div>
+            <strong>Auto-open Exported HTML Report</strong>
+            <span>Open the saved HTML dashboard in your browser right after exporting.</span>
+          </div>
+          <input id="settingAutoOpen" type="checkbox" />
+        </label>
+
+        <label class="setting-row">
+          <div>
+            <strong>Auto-check for Updates on Startup</strong>
+            <span>Quietly check GitHub Releases for newer CyberWarden versions when the app opens.</span>
+          </div>
+          <input id="settingAutoUpdate" type="checkbox" />
+        </label>
+
+        <div class="setting-row">
+          <div>
+            <strong>App Updates</strong>
+            <span id="updateCheckStatus">Check if a newer CyberWarden version is available right now.</span>
+          </div>
+          <button type="button" id="checkUpdateBtn" class="btn secondary">Check Now</button>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <strong>Recent Scan History</strong>
+            <span>Clear the quick-pick recent paths saved on this PC.</span>
+          </div>
+          <button type="button" id="clearHistoryBtn" class="btn secondary">Clear History</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

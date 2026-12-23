@@ -10,3 +10,12 @@ coverage/
 # Generated CyberWarden dashboards
 cyberwarden-report.html
 *-dashboard.html
+
+# Desktop app build artifacts and staged Node runtime binary
+desktop/node_modules/
+desktop/dist/
+desktop/src-tauri/target/
+desktop/src-tauri/resources/
+desktop/src-tauri/gen/
+__pycache__/
+*.pyc

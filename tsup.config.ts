@@ -50,4 +50,15 @@ export default defineConfig([
       ].join('\n'),
     },
   },
+  // Self-contained CLI bundle for the Windows desktop app sidecar.
+  // Bundles all runtime dependencies into one CommonJS file so it runs with
+  // a standalone node.exe and zero node_modules.
+  {
+    entry: { cli: 'src/index.ts' },
+    format: ['cjs'],
+    dts: false,
+    clean: false,
+    splitting: false,
+    noExternal: runtimeDependencies,
+  },
 ]);

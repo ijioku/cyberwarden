@@ -19,6 +19,10 @@ export interface DashboardOptions {
   readonly version?: string;
   // Extra rules loaded from policies or plugins, listed alongside the built-in ones.
   readonly extraRules?: ReadonlyArray<Rule>;
+  // Optional white-label client name for agency handover reports.
+  readonly clientName?: string;
+  // Optional agency/developer name for agency handover reports.
+  readonly agencyName?: string;
 }
 
 // Which family a rule belongs to, shown as a filter in the dashboard.
@@ -64,10 +68,12 @@ export function renderDashboard(report: SecurityReport, options: DashboardOption
   // Everything the page needs, embedded as one JSON block.
   const data = {
     meta: {
-      tool: "CyberWarden",
+      tool: options.agencyName ? `${options.agencyName} • CyberWarden` : "CyberWarden",
       version: options.version ?? "unknown",
       target: report.targetPath,
-      project: basename(report.targetPath) || report.targetPath,
+      project: options.clientName || basename(report.targetPath) || report.targetPath,
+      clientName: options.clientName ?? null,
+      agencyName: options.agencyName ?? null,
       timestamp: report.timestamp,
       web: options.web === true,
       // True when the scan found an AI coding setup (Claude Code, Cursor, MCP configs...) for the AI-setup checks to inspect.
@@ -84,7 +90,8 @@ export function renderDashboard(report: SecurityReport, options: DashboardOption
   };
 
   // Fill in the title first, then the data (so text inside the data can never be mistaken for a placeholder).
-  return PAGE.replace("__TITLE__", () => escapeHtml(`CyberWarden: ${data.meta.project} (Grade ${report.score.grade})`)).replace(
+  const titlePrefix = options.agencyName ? `${options.agencyName} Security Report` : "CyberWarden";
+  return PAGE.replace("__TITLE__", () => escapeHtml(`${titlePrefix}: ${data.meta.project} (Grade ${report.score.grade})`)).replace(
     "__DATA__",
     () => safeJson(data)
   );

@@ -1,0 +1,24 @@
+{
+  "name": "cyberwarden-desktop",
+  "version": "1.7.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "stage:engine": "node scripts/stage-engine.mjs",
+    "dev": "vite",
+    "build": "npm run stage:engine && vite build",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.5.0",
+    "@tauri-apps/plugin-dialog": "^2.2.1",
+    "@tauri-apps/plugin-opener": "^2.2.6",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.5.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.3.5"
+  }
+}
