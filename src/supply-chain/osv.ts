@@ -8,7 +8,7 @@
 //
 // It only runs with `scan --packages`. It sends package names and versions,
 // nothing else. If the internet is off or OSV doesn't answer, the scan still
-// finishes and says the package check was skipped.
+// finishes and prints that the package check was skipped.
 
 // TOML reader (already used by the scanner) for Cargo.lock, poetry.lock, uv.lock and pyproject.toml
 import { parse as parseToml } from "smol-toml";
@@ -50,6 +50,8 @@ export interface OsvCheckOptions {
   readonly maxDetails?: number;
   // OSV's address (only changed in tests)
   readonly baseUrl?: string;
+  // Total time allowed for downloading problem details, in milliseconds
+  readonly detailBudgetMs?: number;
 }
 
 // What the check found
@@ -206,8 +208,11 @@ function parseRequirement(line: string): { readonly name: string; readonly versi
 
 // requirements*.txt: only exact pins (name==version) can be checked
 function fromRequirements(file: ConfigFile): ReadonlyArray<LockedPackage> {
-  // Every line of the file
+  // Join lines that end with a backslash (pip-compile --generate-hashes puts hashes on the next lines)
   return file.content
+    .replace(/\\\r?\n/g, " ")
+    // Remove --hash=... options, which come after the version
+    .replace(/\s--hash[=\s]\S+/g, "")
     .split(/\r?\n/)
     // Read each line as a requirement
     .map(parseRequirement)
@@ -305,8 +310,8 @@ export function extractLockedPackages(files: ReadonlyArray<ConfigFile>): Readonl
   return all.filter((pkg) => {
     // Odd names or versions could be junk or an attack on the query, so leave them out
     if (!isExactVersion(pkg.version) || !/^[@A-Za-z0-9][\w@./+-]{0,213}$/.test(pkg.name)) return false;
-    // One entry per ecosystem + name + version
-    const key = `${pkg.ecosystem}|${pkg.name}|${pkg.version}`;
+    // One entry per ecosystem + name + version + file (so each lock file gets its own finding)
+    const key = `${pkg.ecosystem}|${pkg.name}|${pkg.version}|${pkg.file}`;
     // Already kept
     if (seen.has(key)) return false;
     // Keep it
@@ -389,11 +394,26 @@ function severityFrom(data: Record<string, unknown>, id: string): Severity {
   if (label === "HIGH") return "high";
   if (label === "MODERATE" || label === "MEDIUM") return "medium";
   if (label === "LOW") return "low";
-  // No label: treat any known problem as high, so it isn't missed
-  return "high";
+  // RustSec "informational" notes (unmaintained, unsound, notice) aren't attacks on their own
+  if (isRecord(data.database_specific) && data.database_specific.informational) return "low";
+  // A CVSS score vector, read roughly: reachable over the network and high damage means high
+  const vectors = Array.isArray(data.severity) ? data.severity.filter(isRecord).map((entry) => String(entry.score ?? "")) : [];
+  // Any vector at all
+  if (vectors.length > 0) {
+    // Network reachable plus high confidentiality, integrity or availability damage
+    return vectors.some((v) => /AV:N/.test(v) && /\/(?:C|I|A|VC|VI|VA):H/.test(v)) ? "high" : "medium";
+  }
+  // No information about the level: medium, so it is reported but not over-stated
+  return "medium";
 }
 
-// The first "fixed" version OSV lists for this package
+// Compare two version strings by their numbers (1.10.0 is newer than 1.9.2); a hint, not a full version parser
+function compareVersions(a: string, b: string): number {
+  // Text compare that reads runs of digits as numbers
+  return a.replace(/^v/i, "").localeCompare(b.replace(/^v/i, ""), undefined, { numeric: true });
+}
+
+// The nearest version that fixes this problem for the version in use
 function fixedVersionFor(data: Record<string, unknown>, pkg: LockedPackage): string | undefined {
   // The "affected" list
   const affected = Array.isArray(data.affected) ? data.affected.filter(isRecord) : [];
@@ -403,16 +423,22 @@ function fixedVersionFor(data: Record<string, unknown>, pkg: LockedPackage): str
     const name = isRecord(entry.package) ? String(entry.package.name ?? "") : "";
     // Only the entry for our package (Python names compared in standard form)
     if (pkg.ecosystem === "PyPI" ? normalizePythonName(name) !== pkg.name : name !== pkg.name) continue;
-    // Each version range
+    // Fixed versions that are newer than the one in use
+    const candidates: string[] = [];
+    // Each version range (GIT ranges hold commit hashes, not versions, so skip them)
     for (const range of Array.isArray(entry.ranges) ? entry.ranges.filter(isRecord) : []) {
+      // Only real version ranges
+      if (range.type !== "ECOSYSTEM" && range.type !== "SEMVER") continue;
       // Each event in the range
       for (const event of Array.isArray(range.events) ? range.events.filter(isRecord) : []) {
-        // A clean "fixed" version
-        if (typeof event.fixed === "string" && isExactVersion(event.fixed)) return event.fixed;
+        // A clean "fixed" version that is newer than ours
+        if (typeof event.fixed === "string" && isExactVersion(event.fixed) && compareVersions(event.fixed, pkg.version) > 0) candidates.push(event.fixed);
       }
     }
+    // The smallest such version is the nearest safe upgrade
+    if (candidates.length > 0) return candidates.sort(compareVersions)[0];
   }
-  // OSV gave no fixed version
+  // OSV gave no usable fixed version
   return undefined;
 }
 
@@ -457,7 +483,7 @@ function lineOf(file: ConfigFile | undefined, pkg: LockedPackage): number | unde
 
 /**
  * Check every exact package version in the lock files against OSV.dev.
- * Never throws: network problems give status "offline" and an info finding.
+ * Never throws: network problems give status "offline" and no findings.
  */
 export async function checkPackagesWithOsv(files: ReadonlyArray<ConfigFile>, options: OsvCheckOptions = {}): Promise<OsvCheckResult> {
   // The packages to check
@@ -497,8 +523,9 @@ export async function checkPackagesWithOsv(files: ReadonlyArray<ConfigFile>, opt
   } catch (error) {
     // Couldn't reach OSV: say so and carry on without package results
     const reason = error instanceof Error ? (error.name === "AbortError" ? "OSV didn't answer in time" : error.message) : "unknown network problem";
-    // Hand back an "offline" result with one info note for the report
-    return { status: "offline", packagesChecked: packages.length, vulnerablePackages: 0, error: reason, findings: [offlineFinding(files, packages.length, reason)] };
+    // Hand back an "offline" result; the command line prints the reason. No finding is added,
+    // so a scan without internet doesn't look like a change when compared with an earlier one.
+    return { status: "offline", packagesChecked: packages.length, vulnerablePackages: 0, error: cleanText(reason, 120), findings: [] };
   }
   // Every different problem id that came back
   const uniqueIds = [...new Set(idsByPackage.flat())];
@@ -506,8 +533,12 @@ export async function checkPackagesWithOsv(files: ReadonlyArray<ConfigFile>, opt
   const toFetch = uniqueIds.slice(0, options.maxDetails ?? 80);
   // id -> raw details (or null when the detail request failed)
   const details = new Map<string, Record<string, unknown> | null>();
+  // Stop asking for details after this moment, so a slow OSV can't hold the scan for minutes
+  const detailDeadline = Date.now() + (options.detailBudgetMs ?? 45000);
   // Fetch details a few at a time
   await inBatches(toFetch, DETAIL_CONCURRENCY, async (id) => {
+    // Out of time: keep the finding, just without its summary
+    if (Date.now() > detailDeadline) { details.set(id, null); return; }
     // A failed detail request only loses the summary, not the finding
     try {
       // Ask for this one problem
@@ -534,7 +565,8 @@ export async function checkPackagesWithOsv(files: ReadonlyArray<ConfigFile>, opt
       // The raw details, if we got them
       const data = details.get(id) ?? null;
       // Missing details: still a known problem, rated high
-      if (!data) return { id, summary: "", severity: severityFrom({}, id), withdrawn: false };
+      // (MAL- ids stay critical; the rest are rated high because we couldn't read their level)
+      if (!data) return { id, summary: "", severity: id.startsWith("MAL-") ? "critical" : "high", withdrawn: false };
       // Read what we need
       return { id, summary: cleanText(data.summary ?? data.details), severity: severityFrom(data, id), fixed: fixedVersionFor(data, pkg), withdrawn: typeof data.withdrawn === "string" };
     }).filter((v) => !v.withdrawn);
@@ -542,10 +574,10 @@ export async function checkPackagesWithOsv(files: ReadonlyArray<ConfigFile>, opt
     if (vulns.length === 0) return;
     // The worst level among its problems
     const severity = vulns.reduce<Severity>((worst, v) => (SEVERITY_RANK[v.severity] < SEVERITY_RANK[worst] ? v.severity : worst), "info");
-    // The highest "fixed" version listed (simple text compare is fine for a hint)
+    // Each problem's nearest fix
     const fixes = vulns.map((v) => v.fixed).filter((f): f is string => f !== undefined);
-    // Pick the last one after sorting as version numbers
-    const fixedIn = fixes.sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).pop();
+    // The highest of them, so one upgrade fixes every listed problem
+    const fixedIn = fixes.sort(compareVersions).pop();
     // Up to 5 problems listed by id and summary
     const listed = vulns.slice(0, 5).map((v) => (v.summary ? `${v.id}: ${v.summary}` : v.id)).join("; ");
     // How many more weren't listed
@@ -572,17 +604,4 @@ export async function checkPackagesWithOsv(files: ReadonlyArray<ConfigFile>, opt
   });
   // Hand back the result
   return { status: "checked", packagesChecked: packages.length, vulnerablePackages: findings.length, findings };
-}
-
-// The info note shown when OSV couldn't be reached
-function offlineFinding(files: ReadonlyArray<ConfigFile>, count: number, reason: string): Finding {
-  // Build it
-  return {
-    id: "webapp-vulnerable-package-check-skipped",
-    severity: "info",
-    category: "webapp",
-    title: "Package check was skipped: OSV.dev could not be reached",
-    description: `${count} package versions were found in your lock files, but the free OSV.dev list couldn't be reached (${cleanText(reason, 120)}). The rest of the scan finished normally. Run the scan again with internet to check the packages.`,
-    file: files[0]?.path ?? "",
-  };
 }

@@ -351,6 +351,76 @@ describe("Rust purple team: evasions are still caught", () => {
   });
 });
 
+// ─── Review fixes (second-reviewer findings, Dec 29) ─────────
+
+describe("review fixes: evasions and slow files found by the second review", () => {
+  it("a test module holding \"{\" or '{' can't hide real unsafe code after it", () => {
+    // Test modules with unbalanced braces inside strings and char literals
+    for (const trick of ["const OPEN: &str = \"{\";", "const C: char = '{';", "let s = format!(\"{{\");", "let r = r#\"{\"#;"]) {
+      // Production unsafe code after the test module
+      const code = `#[cfg(test)]\nmod tests { ${trick} }\nfn prod() { unsafe { std::ptr::null::<u8>().read(); } }\n`;
+      // Still caught
+      expect(has(rs(code), "webapp-rs-unsafe")).toBe(true);
+    }
+  });
+
+  it("a never-closed test module hides nothing", () => {
+    // Broken test module, then real code
+    expect(has(rs("#[cfg(test)]\nmod tests {\nfn prod() { unsafe { *p } "), "webapp-rs-unsafe")).toBe(true);
+  });
+
+  it("test modules with extra attributes are still ignored", () => {
+    // #[allow(unused)] between cfg(test) and mod
+    expect(rs("#[cfg(test)]\n#[allow(unused)]\nmod tests { fn t() { let n: u8 = \"7\".parse().unwrap(); } }\n")).toHaveLength(0);
+  });
+
+  it("multi-line SQL in a triple-quoted f-string inside a call is caught", () => {
+    // The string starts its own line but is an argument, not a docstring
+    expect(has(py("cursor.execute(\n    f\"\"\"SELECT * FROM t WHERE id = {uid}\"\"\"\n)"), "webapp-py-sql-injection")).toBe(true);
+    // "..." % value on its own line inside the call
+    expect(has(py("cursor.execute(\n    \"\"\"\n    SELECT * FROM t WHERE id = %s\n    \"\"\" % uid\n)"), "webapp-py-sql-injection")).toBe(true);
+  });
+
+  it("SQL built by implicit string joining in brackets is caught", () => {
+    // ("SELECT ... " f"... {name}") then execute(q)
+    expect(has(py("q = (\n    \"SELECT * FROM users \"\n    f\"WHERE n = '{name}'\"\n)\ncur.execute(q)"), "webapp-py-sql-injection")).toBe(true);
+  });
+
+  it("Rust: /bin/sh is a shell, and the next command's arguments aren't mixed in", () => {
+    // Full shell path with format!
+    expect(has(rs("Command::new(\"/bin/sh\").arg(\"-c\").arg(format!(\"ls {}\", u)).status()?;"), "webapp-rs-command-injection")).toBe(true);
+    // A fixed sh -c, then a separate safe command with a variable argument
+    expect(rs("Command::new(\"sh\").arg(\"-c\").arg(\"echo hi\").status()?;\nCommand::new(\"ls\").arg(&p).status()?;")).toHaveLength(0);
+  });
+
+  it("Rust: a shell command made with format! earlier is critical", () => {
+    // let cmd = format!(...); then .arg(&cmd)
+    const findings = rs("let cmd = format!(\"ls {}\", u);\nCommand::new(\"sh\").arg(\"-c\").arg(&cmd).status()?;");
+    // Critical, not high
+    expect(findings.find((f) => f.id.startsWith("webapp-rs-command-injection"))?.severity).toBe("critical");
+  });
+
+  it("Rust: SQL joined with .to_string() + is caught", () => {
+    // String joining into a variable, then the query
+    expect(has(rs("let q = \"SELECT * FROM t WHERE n = '\".to_string() + name;\nsqlx::query(&q).fetch_all(&pool).await?;"), "webapp-rs-sql-injection")).toBe(true);
+  });
+
+  it("stays fast on big files (400 KB one-line Python list, many findings)", () => {
+    // A 400 KB data file on one line
+    const longLine = `x = [${"'a',".repeat(100000)}]\n`;
+    // Time it
+    const start = Date.now();
+    // Run every Python rule
+    py(longLine);
+    // 8000 SQL calls in one file
+    py("cur.execute(f\"SELECT {a}\")\n".repeat(8000));
+    // 10000 unwraps in one Rust file
+    rs("let n: u8 = s.parse().unwrap();\n".repeat(10000));
+    // All three well under a few seconds (they took 7 s, 2.8 s and 1.7 s before the fix)
+    expect(Date.now() - start).toBeLessThan(4000);
+  });
+});
+
 // ─── Package lists ────────────────────────────────────────────
 
 describe("package-list rules", () => {

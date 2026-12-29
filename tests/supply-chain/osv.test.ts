@@ -111,7 +111,7 @@ describe("checkPackagesWithOsv", () => {
   it("red: reports a vulnerable crate with its severity and the fixed version", async () => {
     // OSV says smallvec 1.6.0 has one high problem fixed in 1.6.1
     const osv = fakeOsv({ "smallvec@1.6.0": ["RUSTSEC-2021-0003"] }, {
-      "RUSTSEC-2021-0003": { id: "RUSTSEC-2021-0003", summary: "Buffer overflow in SmallVec::insert_many", database_specific: { severity: "HIGH" }, affected: [{ package: { name: "smallvec" }, ranges: [{ events: [{ introduced: "0.3.0" }, { fixed: "1.6.1" }] }] }] },
+      "RUSTSEC-2021-0003": { id: "RUSTSEC-2021-0003", summary: "Buffer overflow in SmallVec::insert_many", database_specific: { severity: "HIGH" }, affected: [{ package: { name: "smallvec" }, ranges: [{ type: "SEMVER", events: [{ introduced: "0.3.0" }, { fixed: "1.6.1" }] }] }] },
     });
     // Run the check
     const result = await checkPackagesWithOsv([file("Cargo.lock", CARGO_LOCK)], { fetch: osv.fetch });
@@ -135,15 +135,15 @@ describe("checkPackagesWithOsv", () => {
     expect(osv.calls).toHaveLength(1);
   });
 
-  it("works offline: a network error gives status offline and one info note", async () => {
+  it("works offline: a network error gives status offline and no findings", async () => {
     // A fetch that always fails, like having no internet
     const offline: FetchLike = async () => { throw new Error("getaddrinfo ENOTFOUND api.osv.dev"); };
     // Run the check
     const result = await checkPackagesWithOsv([file("Cargo.lock", CARGO_LOCK)], { fetch: offline });
-    // Offline, with the reason and an info finding (which costs no points)
+    // Offline, with the reason, and no findings (so it can't look like a change against an online scan)
     expect(result.status).toBe("offline");
     expect(result.error).toContain("ENOTFOUND");
-    expect(result.findings.map((f) => f.severity)).toEqual(["info"]);
+    expect(result.findings).toEqual([]);
   });
 
   it("works when OSV is slow: the time limit gives status offline", async () => {
@@ -221,6 +221,55 @@ describe("checkPackagesWithOsv", () => {
     const result = await checkPackagesWithOsv([file("Cargo.lock", CARGO_LOCK)], { fetch: osv.fetch });
     // Reported as high, so it isn't missed
     expect(result.findings[0].severity).toBe("high");
+  });
+
+  it("review fix: picks the nearest real fix version, never a git commit or an older version", async () => {
+    // A GIT range with a commit hash, and two version ranges (1.x fixed in 1.2.5, 2.x fixed in 2.0.3)
+    const lock = file("requirements.txt", "foo==2.0.1\n");
+    // OSV's answer
+    const osv = fakeOsv({ "foo@2.0.1": ["GHSA-ffff-ffff-ffff"] }, {
+      "GHSA-ffff-ffff-ffff": { id: "GHSA-ffff-ffff-ffff", database_specific: { severity: "HIGH" }, affected: [{ package: { name: "foo" }, ranges: [
+        { type: "GIT", events: [{ introduced: "0" }, { fixed: "9a1b2c3d4e5f60718293a4b5c6d7e8f901234567" }] },
+        { type: "ECOSYSTEM", events: [{ introduced: "0" }, { fixed: "1.2.5" }, { introduced: "2.0.0" }, { fixed: "2.0.3" }] },
+      ] }] },
+    });
+    // Run the check
+    const result = await checkPackagesWithOsv([lock], { fetch: osv.fetch });
+    // 2.0.3 is the right upgrade for someone on 2.0.1
+    expect(result.findings[0].fix?.after).toBe("foo 2.0.3");
+  });
+
+  it("review fix: RustSec informational notes are low, CVSS vectors are read, no level is medium", async () => {
+    // Three problems on three packages
+    const lock = file("requirements.txt", "a==1.0\nb==1.0\nc==1.0\n");
+    // OSV's answer
+    const osv = fakeOsv({ "a@1.0": ["RUSTSEC-2020-0001"], "b@1.0": ["PYSEC-2020-0002"], "c@1.0": ["PYSEC-2020-0003"] }, {
+      "RUSTSEC-2020-0001": { id: "RUSTSEC-2020-0001", database_specific: { informational: "unmaintained" } },
+      "PYSEC-2020-0002": { id: "PYSEC-2020-0002", severity: [{ type: "CVSS_V3", score: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H" }] },
+      "PYSEC-2020-0003": { id: "PYSEC-2020-0003" },
+    });
+    // Run the check
+    const result = await checkPackagesWithOsv([lock], { fetch: osv.fetch });
+    // Severity by package
+    const byName = Object.fromEntries(result.findings.map((f) => [f.evidence, f.severity]));
+    // Informational = low, network + high damage = high, unknown = medium
+    expect(byName).toEqual({ "a@1.0": "low", "b@1.0": "high", "c@1.0": "medium" });
+  });
+
+  it("review fix: reads hash-pinned requirements (pip-compile --generate-hashes)", () => {
+    // Pins with hashes on continuation lines
+    const packages = extractLockedPackages([file("requirements.txt", "django==3.2.0 \\\n    --hash=sha256:abc \\\n    --hash=sha256:def\nrequests==2.0.0 --hash=sha256:123\n")]);
+    // Both packages are read
+    expect(packages.map((p) => `${p.name}@${p.version}`)).toEqual(["django@3.2.0", "requests@2.0.0"]);
+  });
+
+  it("review fix: the same package in two lock files gets a finding in each", async () => {
+    // Two requirement files pinning the same version
+    const osv = fakeOsv({ "flask@0.12": ["GHSA-aaaa-bbbb-cccc"] }, { "GHSA-aaaa-bbbb-cccc": { id: "GHSA-aaaa-bbbb-cccc", database_specific: { severity: "HIGH" } } });
+    // Run the check
+    const result = await checkPackagesWithOsv([file("requirements.txt", "flask==0.12\n"), file("api/requirements.txt", "flask==0.12\n")], { fetch: osv.fetch });
+    // One finding per file
+    expect(result.findings.map((f) => f.file)).toEqual(["requirements.txt", "api/requirements.txt"]);
   });
 
   it("says nothing-to-check when there are no lock files", async () => {

@@ -26,10 +26,16 @@ export function maskPython(content: string): string {
   let out = "";
   // Where we are in the text
   let i = 0;
+  // How many ( [ { are open outside strings: a string inside brackets is an argument, not a docstring
+  let depth = 0;
   // Walk through every character
   while (i < content.length) {
     // The character we're looking at
     const ch = content[i];
+    // Keep count of open brackets
+    if (ch === "(" || ch === "[" || ch === "{") depth++;
+    // And of closed ones (never below zero)
+    if ((ch === ")" || ch === "]" || ch === "}") && depth > 0) depth--;
     // A "#" outside a string starts a comment that runs to the end of the line
     if (ch === "#") {
       // Find where the line ends
@@ -63,12 +69,8 @@ export function maskPython(content: string): string {
       }
       // The full string text, quotes included
       const literal = content.substring(i, Math.min(j, content.length));
-      // Text on the same line before the string (to spot standalone docstrings)
-      const lineStart = content.lastIndexOf("\n", i - 1) + 1;
-      // What comes before the quote on this line, minus any string prefix letters
-      const before = content.substring(lineStart, i).replace(/[rRbBuUfF]{0,2}$/, "");
-      // A triple-quoted string alone on its line is a docstring: it never runs, so hide it
-      if (triple && before.trim() === "") {
+      // Only triple-quoted strings can be docstrings, so only they need the slower line check
+      if (triple && depth === 0 && isStandaloneString(content, i, i + literal.length)) {
         // Hide the docstring but keep its line breaks
         out += blank(literal);
       } else {
@@ -86,6 +88,21 @@ export function maskPython(content: string): string {
   }
   // Hand back the masked text
   return out;
+}
+
+// True when the string from `start` to `end` sits alone: nothing but spaces (and a string prefix
+// like f or r) before it on its line, and nothing but spaces or a # comment after it
+function isStandaloneString(content: string, start: number, end: number): boolean {
+  // Start of the line the string begins on
+  const lineStart = content.lastIndexOf("\n", start - 1) + 1;
+  // Text before the quote on that line, minus any prefix letters
+  const before = content.substring(lineStart, start).replace(/[rRbBuUfF]{0,2}$/, "");
+  // End of the line the string ends on
+  const lineEnd = content.indexOf("\n", end);
+  // Text after the closing quote on that line
+  const after = content.substring(end, lineEnd === -1 ? content.length : lineEnd);
+  // Alone on its line(s): a docstring or a bare string that never runs
+  return before.trim() === "" && /^\s*(?:#.*)?$/.test(after);
 }
 
 /**
@@ -197,13 +214,16 @@ function maskRustTestModules(code: string): string {
   // Work on a copy we can change
   let out = code;
   // Find each test-only module header
-  const header = /#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{/g;
+  // (other attributes like #[allow(unused)] may sit between #[cfg(test)] and mod)
+  const header = /#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*(?:#\s*\[[^\]\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{/g;
   // Look at each match in turn
   for (const match of [...code.matchAll(header)]) {
     // Where the module's opening brace is
     const open = (match.index ?? 0) + match[0].length - 1;
     // Find the matching closing brace
     const close = matchingBrace(code, open);
+    // Never closed: hide nothing, so a broken or tricky test module can't hide real code after it
+    if (close === -1) continue;
     // Hide the whole module, header included
     out = out.substring(0, match.index) + blank(code.substring(match.index ?? 0, close + 1)) + out.substring(close + 1);
   }
@@ -211,21 +231,53 @@ function maskRustTestModules(code: string): string {
   return out;
 }
 
-// Find the "}" that closes the "{" at `open` (strings are already safe at this point)
+// Find the "}" that closes the "{" at `open`. Braces inside strings ("{"), raw strings
+// (r#"{"#) and character literals ('{') don't count. Returns -1 when it never closes.
 function matchingBrace(code: string, open: number): number {
   // How many braces are open
   let depth = 0;
   // Walk forward from the opening brace
   for (let i = open; i < code.length; i++) {
+    // The current character
+    const ch = code[i];
+    // Raw string r"..." / r#"..."#: jump past it
+    const raw = ch === "r" && !/[A-Za-z0-9_]/.test(code[i - 1] ?? "") ? /^r(#*)"/.exec(code.substring(i, i + 260)) : null;
+    // Skip the whole raw string
+    if (raw) {
+      // Its closing text
+      const end = code.indexOf(`"${raw[1]}`, i + raw[0].length);
+      // Never closed: give up
+      if (end === -1) return -1;
+      // Continue after it
+      i = end + raw[1].length;
+      continue;
+    }
+    // Normal string: jump past it, skipping escapes
+    if (ch === '"') {
+      // Start after the opening quote
+      let j = i + 1;
+      // Find the closing quote
+      while (j < code.length && code[j] !== '"') j += code[j] === "\\" ? 2 : 1;
+      // Continue after it
+      i = j;
+      continue;
+    }
+    // Character literal like '{' or '\'' (not a lifetime like 'a)
+    if (ch === "'") {
+      // Escaped or plain one-character literal
+      const literal = /^'(?:\\(?:u\{[0-9A-Fa-f]{1,6}\}|x[0-9A-Fa-f]{2}|.)|[^\\'])'/.exec(code.substring(i, i + 14));
+      // Jump past it
+      if (literal) { i += literal[0].length - 1; continue; }
+    }
     // One more brace opens
-    if (code[i] === "{") depth++;
+    if (ch === "{") depth++;
     // One brace closes
-    if (code[i] === "}") depth--;
+    if (ch === "}") depth--;
     // Back to zero: this is the matching brace
     if (depth === 0) return i;
   }
-  // Never closed: treat the rest of the file as the block
-  return code.length - 1;
+  // Never closed
+  return -1;
 }
 
 // ─── Reading code ───────────────────────────────────────────
@@ -273,10 +325,36 @@ export function findAll(content: string, pattern: RegExp): ReadonlyArray<RegExpM
   return [...content.matchAll(new RegExp(pattern.source, flags))];
 }
 
-// The 1-based line number of a character position
+// The last text we built a line table for, and its table (one cached file is enough: rules run file by file)
+let cachedContent: string | null = null;
+let cachedLineStarts: number[] = [];
+
+// The 1-based line number of a character position (fast: a binary search in a cached table)
 export function lineNumberAt(content: string, index: number): number {
-  // Count line breaks before the position, plus one
-  return content.substring(0, index).split("\n").length;
+  // Build the table of line start positions once per file
+  if (content !== cachedContent) {
+    // Line 1 starts at position 0
+    const starts = [0];
+    // Every line break starts a new line
+    for (let i = 0; i < content.length; i++) if (content.charCodeAt(i) === 10) starts.push(i + 1);
+    // Remember it
+    cachedContent = content;
+    cachedLineStarts = starts;
+  }
+  // Binary search: the last line that starts at or before the position
+  let low = 0;
+  let high = cachedLineStarts.length - 1;
+  // Narrow the range until it is one line
+  while (low < high) {
+    // Middle point (rounded up so the loop always moves)
+    const mid = (low + high + 1) >> 1;
+    // Go right when this line starts at or before the position
+    if (cachedLineStarts[mid] <= index) low = mid;
+    // Otherwise go left
+    else high = mid - 1;
+  }
+  // Lines count from 1
+  return low + 1;
 }
 
 // The text of the line that holds a character position

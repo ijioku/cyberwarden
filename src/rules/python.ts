@@ -135,8 +135,9 @@ function isPlainLiteral(arg: string): boolean {
 
 // True when an argument builds text from pieces: f-strings, % formatting, .format() or +
 function isBuiltString(arg: string): boolean {
-  // f"...{x}..." (any prefix order like rf, fr)
-  if (/^[rRbB]?[fF][rRbB]?["']/.test(arg.trim()) && arg.includes("{")) return true;
+  // f"...{x}..." (any prefix order like rf, fr), also when it isn't the first piece: "SELECT " f"{x}"
+  // (triple-quoted f-strings may span lines; one-line ones stop at their own closing quote)
+  if (/(?:^|[\s(+,])[rRbB]?[fF][rRbB]?(?:"""(?:(?!""")[\s\S])*\{|'''(?:(?!''')[\s\S])*\{|"[^"\n]*\{|'[^'\n]*\{)/.test(arg.trim())) return true;
   // "..." % value
   if (/["']\s*%\s*[\w([{]/.test(arg)) return true;
   // "...".format(...)
@@ -440,10 +441,12 @@ const sqlRule = pythonRule(
 function variableHoldsBuiltSql(code: string, name: string, before: number): boolean {
   // "name = ..." or "name += ..." lines before the call
   const assign = new RegExp(`(?<![\\w.])${escapeRegex(name)}\\s*\\+?=(?!=)\\s*([^\\n]+)`, "g");
-  // Check each assignment
-  for (const match of findAll(code.substring(0, before), assign)) {
-    // The text on the right of the "="
-    const value = match[1];
+  // Check each assignment that comes before the call
+  for (const match of findAll(code, assign).filter((m) => (m.index ?? 0) < before)) {
+    // Where the value starts (just after the "=")
+    const valueStart = (match.index ?? 0) + match[0].length - match[1].length;
+    // A value in brackets can run over many lines, like  q = ("SELECT ..." f"... {x}")
+    const value = match[1].trimStart().startsWith("(") ? readCallArgs(code, code.indexOf("(", valueStart)) : match[1];
     // Built SQL text: flag it
     if (isBuiltString(value) && SQL_WORDS.test(value)) return true;
     // "+=" that adds a changing value to SQL text built earlier

@@ -154,11 +154,16 @@ const commandRule = rustRule(
   },
   (file, code, out) => {
     // Command::new("sh") and the other shells
-    const shell = /\bCommand\s*::\s*new\s*\(\s*"(?:sh|bash|zsh|dash|cmd|cmd\.exe|powershell|powershell\.exe|pwsh)"\s*\)/g;
+    // (bare names, full Unix paths like /bin/sh, and Windows .exe names)
+    const shell = /\bCommand\s*::\s*new\s*\(\s*"(?:(?:\/usr)?\/bin\/)?(?:sh|bash|zsh|dash|cmd|cmd\.exe|powershell|powershell\.exe|pwsh)"\s*\)/gi;
     // Check each shell command
     for (const match of findAll(code, shell)) {
       // The next part of the code, where its arguments are added (also on a variable later)
-      const chain = code.substring(match.index ?? 0, (match.index ?? 0) + 900);
+      const nearby = code.substring(match.index ?? 0, (match.index ?? 0) + 900);
+      // Stop at the next Command::new, so another command's arguments aren't mixed in
+      const nextCommand = nearby.substring(1).search(/\bCommand\s*::\s*new\s*\(/);
+      // This command's part of the code
+      const chain = nextCommand === -1 ? nearby : nearby.substring(0, nextCommand + 1);
       // The flag that says "run this text as a command"
       const runText = /"(?:-c|\/c|\/C|-Command|-command|-EncodedCommand)"/.test(chain);
       // Not running text: a normal program call
@@ -169,8 +174,14 @@ const commandRule = rustRule(
       const changing = argTexts.some((arg) => arg.split(",").some((part) => part.replace(/^\s*&?\s*\[/, "").replace(/\]\s*$/, "").trim() !== "" && !isFixedString(part.replace(/^\s*&?\s*\[/, "").replace(/\]\s*$/, ""))));
       // Fixed commands are fine
       if (!changing) continue;
+      // format! right in an argument is clearly built from changing text: critical.
+      // A plain variable may be checked elsewhere, so it is high: a person should confirm it.
+      // A variable passed in counts as format! too when it was made with  let x = format!(...)
+      const builtWithFormat = (arg: string): boolean => /\bformat\s*!/.test(arg) || [...arg.matchAll(/&?\s*(\w+)/g)].some((m) => new RegExp(`\\blet\\s+(?:mut\\s+)?${m[1]}\\s*(?::[^=]+)?=\\s*format\\s*!`).test(code.substring(0, match.index ?? 0)));
+      // Any argument built that way
+      const formatted = argTexts.some(builtWithFormat);
       // Add the finding
-      out.push(commandFinding(file, match.index ?? 0, "critical"));
+      out.push(commandFinding(file, match.index ?? 0, formatted ? "critical" : "high"));
     }
     // Command::new(format!(...)) or Command::new(some_variable): the program name itself changes
     for (const match of findAll(code, /\bCommand\s*::\s*new\s*\(/g)) {
@@ -219,7 +230,8 @@ const sqlRule = rustRule(
       // A variable built with format! earlier, like  let q = format!("SELECT ... {}", x);
       const name = first.replace(/^\s*&\s*/, "").replace(/\.\s*as_str\s*\(\s*\)\s*$/, "").trim();
       // Only plain variable names can be looked up
-      const fromVariable = /^\w+$/.test(name) && new RegExp(`\\blet\\s+(?:mut\\s+)?${name}\\s*(?::[^=]+)?=\\s*format\\s*!\\s*\\(\\s*"[^"]*${sqlWords.source}`, "i").test(code.substring(0, match.index ?? 0));
+      // (also  let q = "SELECT ...".to_string() + name;  and .to_owned() + ...)
+      const fromVariable = /^\w+$/.test(name) && new RegExp(`\\blet\\s+(?:mut\\s+)?${name}\\s*(?::[^=]+)?=\\s*(?:format\\s*!\\s*\\(\\s*"[^"]*${sqlWords.source}|"[^"]*${sqlWords.source}[^"]*"\\s*\\.\\s*to_(?:string|owned)\\s*\\(\\s*\\)\\s*\\+)`, "i").test(code.substring(0, match.index ?? 0));
       // String joining: "SELECT ..." + &value / .push_str(value)
       const joined = sqlWords.test(first) && /"\s*\+\s*&|\.to_owned\s*\(\s*\)\s*\+/.test(first);
       // None of the risky shapes
