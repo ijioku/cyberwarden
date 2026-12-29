@@ -1,14 +1,16 @@
-// CyberWarden addition: finds the web-app files (code, HTML, .env, .gitignore)
+// CyberWarden addition: finds the web-app files (JS/TS, Python, Rust, HTML, package lists, .env, .gitignore)
 // that the --web scan checks. The original discovery.ts only looks at AI agent config.
 
 // Node tools for reading folders and files
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 // Node tools for building and comparing file paths
 import { basename, extname, join, relative } from "node:path";
 // Shared types that describe a discovered file
 import type { ConfigFile, ConfigFileType } from "../types.js";
 // Helper that turns Windows back-slashes into forward slashes
 import { toPosixPath } from "./paths.js";
+// Tells pip requirement files apart from other .txt files
+import { isRequirementsFile } from "../rules/dependencies.js";
 
 // Folders we never walk into: installed packages, build output, caches and AI config
 const SKIPPED_DIRS = new Set([
@@ -24,6 +26,12 @@ const SKIPPED_DIRS = new Set([
   ".venv",
   "venv",
   "__pycache__",
+  // Installed Python packages (inside virtual environments and system folders)
+  "site-packages",
+  // Python tool caches
+  ".tox",
+  ".mypy_cache",
+  ".pytest_cache",
   "coverage",
   "dist",
   "build",
@@ -44,8 +52,26 @@ const SKIPPED_DIRS = new Set([
 // File endings that count as web-app source code
 const CODE_EXTENSIONS = new Set([".js", ".cjs", ".mjs", ".ts", ".cts", ".mts", ".jsx", ".tsx"]);
 
+// File endings for Python source (checked by the Python rules)
+const PYTHON_EXTENSIONS = new Set([".py", ".pyw"]);
+
+// Package-list and lock file names (checked by the package rules and by scan --packages)
+const MANIFEST_NAMES = new Set([
+  "cargo.toml",
+  "cargo.lock",
+  "pyproject.toml",
+  "poetry.lock",
+  "uv.lock",
+  "pipfile",
+  "pipfile.lock",
+  "package-lock.json",
+]);
+
 // Skip very large files (usually bundled or generated code) to keep the scan fast
 const MAX_FILE_BYTES = 512 * 1024;
+
+// Lock files list every package and can be much bigger, so they get a higher limit
+const MAX_MANIFEST_BYTES = 8 * 1024 * 1024;
 
 // Stop after this many files so a huge folder can't hang the scan
 const MAX_FILES = 4000;
@@ -99,6 +125,8 @@ function walk(scanRoot: string, dirPath: string, depth: number, files: ConfigFil
     if (entry.isDirectory()) {
       // Skip installed packages, build output, tests and so on
       if (SKIPPED_DIRS.has(entry.name.toLowerCase())) continue;
+      // Skip Python virtual environments with any folder name (they hold a pyvenv.cfg file)
+      if (existsSync(join(fullPath, "pyvenv.cfg"))) continue;
       // Go one level deeper
       walk(scanRoot, fullPath, depth + 1, files);
       continue;
@@ -107,8 +135,10 @@ function walk(scanRoot: string, dirPath: string, depth: number, files: ConfigFil
     // Ignore anything that isn't a normal file (sockets, broken links)
     if (!entry.isFile()) continue;
 
+    // Path relative to the project, used to recognise files like requirements/base.txt
+    const relativeForType = toPosixPath(relative(scanRoot, fullPath));
     // Decide what kind of web file this is, if any
-    const type = classifyWebFile(entry.name);
+    const type = classifyWebFile(entry.name, relativeForType);
     // Not a web file we care about
     if (type === null) continue;
 
@@ -122,8 +152,8 @@ function walk(scanRoot: string, dirPath: string, depth: number, files: ConfigFil
       continue;
     }
 
-    // Read the file's text (skipping files that are too big or unreadable)
-    const content = readSmallTextFile(fullPath);
+    // Read the file's text (skipping files that are too big or unreadable); lock files may be bigger
+    const content = readSmallTextFile(fullPath, type === "web-manifest" ? MAX_MANIFEST_BYTES : MAX_FILE_BYTES);
     // Couldn't read it or it was too big
     if (content === null) continue;
 
@@ -133,7 +163,7 @@ function walk(scanRoot: string, dirPath: string, depth: number, files: ConfigFil
 }
 
 // Work out which web file type a file name belongs to, or null if none
-function classifyWebFile(fileName: string): ConfigFileType | null {
+function classifyWebFile(fileName: string, relativePath = fileName): ConfigFileType | null {
   // Lower-case name so ".ENV" and ".env" are treated the same
   const name = fileName.toLowerCase();
   // The file's ending, like ".js"
@@ -149,6 +179,14 @@ function classifyWebFile(fileName: string): ConfigFileType | null {
   if (/\.(test|spec)\.[cm]?[jt]sx?$/.test(name)) return null;
   // JavaScript and TypeScript source
   if (CODE_EXTENSIONS.has(ext)) return "web-code";
+  // Package lists and lock files (Cargo, pip, Poetry, uv, Pipenv, npm)
+  if (MANIFEST_NAMES.has(name) || isRequirementsFile(relativePath)) return "web-manifest";
+  // Python test files (test_x.py, x_test.py, conftest.py) hold deliberately unsafe samples
+  if (/^test_[\w-]*\.pyw?$|_test\.pyw?$|^conftest\.py$/.test(name)) return null;
+  // Python source
+  if (PYTHON_EXTENSIONS.has(ext)) return "web-python";
+  // Rust source (its tests live in tests/ folders, which are skipped, or in #[cfg(test)] blocks, which the rules ignore)
+  if (ext === ".rs") return "web-rust";
   // HTML pages
   if (ext === ".html" || ext === ".htm") return "web-html";
   // Anything else is not checked
@@ -169,11 +207,11 @@ export function isRealEnvFileName(fileName: string): boolean {
 }
 
 // Read a text file, but return null if it's too big or can't be read
-function readSmallTextFile(fullPath: string): string | null {
+function readSmallTextFile(fullPath: string, maxBytes = MAX_FILE_BYTES): string | null {
   // File reads can fail, so guard them
   try {
     // Skip very large files
-    if (statSync(fullPath).size > MAX_FILE_BYTES) return null;
+    if (statSync(fullPath).size > maxBytes) return null;
     // Read the file as text
     return readFileSync(fullPath, "utf-8");
   } catch {

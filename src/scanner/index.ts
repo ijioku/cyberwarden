@@ -34,7 +34,20 @@ export interface ScanOptions {
 }
 
 // File types that only the --web scan produces
-const WEB_FILE_TYPES = new Set(["web-code", "web-html", "web-env", "web-gitignore", "web-git-tracked"]);
+const WEB_FILE_TYPES = new Set([
+  "web-code",
+  "web-html",
+  "web-env",
+  "web-gitignore",
+  "web-git-tracked",
+  // Python, Rust and package-list files (CyberWarden hardening, Dec 2026)
+  "web-python",
+  "web-rust",
+  "web-manifest",
+]);
+
+// Web file types that hold real code, where the hardcoded-secret rule also runs
+const WEB_CODE_TYPES = new Set(["web-code", "web-html", "web-python", "web-rust"]);
 
 // The one original rule that is also useful on web code: hardcoded API keys and passwords
 const WEB_SHARED_RULE_IDS = new Set(["secrets-hardcoded"]);
@@ -81,7 +94,7 @@ function ruleAppliesToFile(rule: Rule, file: ConfigFile): boolean {
   // AI-config rules keep running on AI-config files exactly as before
   if (!isWebFile) return true;
   // On web code and HTML, also run the hardcoded-secret rule (never on .env, whose job is to hold secrets)
-  return WEB_SHARED_RULE_IDS.has(rule.id) && (file.type === "web-code" || file.type === "web-html");
+  return WEB_SHARED_RULE_IDS.has(rule.id) && WEB_CODE_TYPES.has(file.type);
 }
 
 /**
