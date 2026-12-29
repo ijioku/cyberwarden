@@ -24,8 +24,8 @@ Read this together with `docs/FAILURES-LOG.md` before every work round. Failures
 | Round | Tests passed / failed | Attacks caught / missed | False alarms | Notes |
 |---|---|---|---|---|
 | 2026-12-23 | 2,482 passed / 0 failed (54 skipped) | Attack sample check: 100% detected (how many samples isn't recorded) | Not recorded | Python and Rust weren't checked at all, so the 100% only covered JS/TS. |
-| 2026-12-29, before review | 2,689 passed / 0 failed | Our own tests: 77/77 caught. The reviewer's new samples: 9 missed. | 0 of 43 safe samples | All green looked done, but the reviewer still found 12 problems. Passing your own tests isn't enough. |
-| 2026-12-29, after review | 2,712 passed / 0 failed (purple-team folder now included) | 86/86 caught (31 Python red, 21 Python purple, 18 Rust red, 12 Rust purple, 4 review evasions as attacks) plus 15/15 OSV hostile-answer and offline cases | 0 of 43 safe samples (27 Python, 16 Rust), plus 2 review false alarms fixed | The real OSV call is not tested yet (cloud blocked). Windows and Mac aren't tested yet. |
+| 2026-12-29, before review | 2,689 passed / 0 failed | Our own tests: 77/77 caught (29 Python red, 20 Python purple, 17 Rust red, 11 Rust purple). The reviewer's new samples: 6 missed, 1 rated too low. | 0 of 43 own safe samples, but the reviewer found 2 false alarms | All green looked done, but the reviewer still found 12 problems. Passing your own tests isn't enough. |
+| 2026-12-29, after review | 2,712 passed / 0 failed (purple-team folder now included) | 88/88 caught (the 77 above plus 11 review samples) | 0 of 45 safe samples (27 Python, 16 Rust, plus the 2 review false alarms, now fixed) | The real OSV call is not tested yet (cloud blocked). Windows and Mac aren't tested yet. |
 
 ## Rule for every round
 
