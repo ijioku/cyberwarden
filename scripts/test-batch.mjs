@@ -41,6 +41,8 @@ const BATCHES = {
     "tests/evidence-pack/*.test.ts",
     "tests/supply-chain/*.test.ts",
     "tests/policy/*.test.ts",
+    // Purple-team round tests (these were not in any batch before, so npm test skipped them)
+    "tests/purple-team/*.test.ts",
     "tests/sponsor-surface.test.ts",
   ],
 };
