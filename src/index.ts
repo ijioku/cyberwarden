@@ -5,6 +5,12 @@ import { resolve } from "node:path";
 import { dirname, join } from "node:path";
 import { existsSync, writeFileSync, appendFileSync, mkdirSync } from "node:fs";
 import { scan } from "./scanner/index.js";
+// Types for a finished scan, used when adding the package check's findings
+import type { ScanResult } from "./scanner/index.js";
+// Finds lock files for the --packages check
+import { discoverWebAppFiles } from "./scanner/web-discovery.js";
+// Checks locked package versions against the free OSV.dev list
+import { checkPackagesWithOsv } from "./supply-chain/osv.js";
 import { loadRulePacks } from "./rules/external.js";
 import { calculateScore } from "./reporter/score.js";
 import { renderTerminalReport } from "./reporter/terminal.js";
@@ -46,6 +52,35 @@ import type {
   DeepScanResult,
 } from "./types.js";
 import type { PolicyEvaluation } from "./policy/index.js";
+
+// The order of severities, worst first, for sorting merged findings
+const SEVERITY_ORDER_FOR_MERGE: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
+
+// Add extra findings (from the package check) to a scan result, keeping worst-first order
+function withExtraFindings(result: ScanResult, extra: ReadonlyArray<Finding>): ScanResult {
+  // Nothing to add: keep the result as it is
+  if (extra.length === 0) return result;
+  // Join both lists and sort worst first (sort is stable, so equal levels keep their order)
+  const findings = [...result.findings, ...extra].sort((a, b) => (SEVERITY_ORDER_FOR_MERGE[a.severity] ?? 9) - (SEVERITY_ORDER_FOR_MERGE[b.severity] ?? 9));
+  // Return a new result with the joined list
+  return { ...result, findings };
+}
+
+// Run the --packages check: find lock files, ask OSV.dev, print a one-line status
+async function runPackageCheck(targetPath: string): Promise<ReadonlyArray<Finding>> {
+  // Only package lists and lock files are needed
+  const lockFiles = discoverWebAppFiles(targetPath).filter((file) => file.type === "web-manifest");
+  // Ask OSV.dev about every exact version
+  const check = await checkPackagesWithOsv(lockFiles);
+  // Tell the user what happened (on stderr, so JSON/SARIF output on stdout stays clean)
+  if (check.status === "nothing-to-check") process.stderr.write("  Package check: no lock files with exact versions found\n");
+  // OSV answered
+  if (check.status === "checked") process.stderr.write(`  Package check: ${check.packagesChecked} package versions checked on OSV.dev, ${check.vulnerablePackages} with known problems\n`);
+  // OSV couldn't be reached
+  if (check.status === "offline") process.stderr.write(`  Package check skipped: ${check.error ?? "OSV.dev could not be reached"}. The rest of the scan still ran.\n`);
+  // Hand back the findings
+  return check.findings;
+}
 
 function writeStdout(line = ""): void {
   process.stdout.write(`${line}\n`);
@@ -291,6 +326,8 @@ program
   .option("-p, --path <path>", "Path to scan (default: ~/.claude or current dir)")
   // CyberWarden: opt-in web-app checks (SQL injection, XSS, CORS, cookies, webhooks, AI chat and more)
   .option("--web", "Also scan web-app code for common security bugs (CyberWarden)", false)
+  // CyberWarden: opt-in check of lock-file package versions against the free OSV.dev list (needs internet)
+  .option("--packages", "Also check lock files (Cargo.lock, requirements.txt, poetry.lock, uv.lock, Pipfile.lock, package-lock.json) against the free OSV.dev list of known vulnerable versions. Needs internet; turns on --web", false)
   .option("-f, --format <format>", "Output format: terminal, json, markdown, html, dashboard, sarif, gate", "terminal")
   // Optional white-label client & agency branding for handover dashboards.
   .option("--client-name <name>", "Client name shown on branded handover dashboard reports")
@@ -373,8 +410,14 @@ program
 
     // ── Phase 1: Static rule-based scan ──────────────────────
     logger.log({ level: "info", phase: "static", message: "Running static analysis" });
-    // Run the scan, adding the web-app checks when --web was given
-    const result = scan(targetPath, { extraRules, web: options.web === true });
+    // --packages is part of the web-app check, so it turns --web on too
+    const webScan = options.web === true || options.packages === true;
+    // Run the scan, adding the web-app checks when --web (or --packages) was given
+    const staticResult = scan(targetPath, { extraRules, web: webScan });
+    // With --packages, also look up every locked package version on OSV.dev
+    const packageFindings = options.packages === true ? await runPackageCheck(targetPath) : [];
+    // The scan result with any package findings added
+    const result = withExtraFindings(staticResult, packageFindings);
 
     // Filter by severity
     const filteredResult = {
@@ -617,7 +660,8 @@ program
       const fixVerification = applyFixesVerified(result, {
         scoreBefore,
         // Re-scan the same way as the first scan (keeping --web if it was used)
-        rescan: () => scan(targetPath, { extraRules, web: options.web === true }),
+        // (package findings are added back, since fixes don't change package versions)
+        rescan: () => withExtraFindings(scan(targetPath, { extraRules, web: webScan }), packageFindings),
         score: (rescanned) => calculateScore(rescanned).score.numericScore,
         version: program.version() ?? "unknown",
       });
