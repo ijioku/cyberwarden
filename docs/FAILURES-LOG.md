@@ -2,23 +2,23 @@
 
 # Failures log
 
-Read this before every work round. This is how the build learns: each past failure, why it happened, how it was fixed, and the test that now guards it. Add a new entry whenever something fails.
+Read this and `docs/SUCCESSES-LOG.md` before every work round. This is how the build learns. Each entry says **how** it failed (what actually went wrong, step by step), **why** it failed (the root cause), the fix, and the test that now guards it. Add a new entry whenever something fails.
 
 "Missing" means no record was found in git, notes or CI logs, so the detail is unknown.
 
 ## Scanner
 
-| Date | What failed | Cause | Fix | Test added |
-|---|---|---|---|---|
-| 2026-11-23 to 2026-12-28 | `--web` read only JavaScript/TypeScript. Python (except AI hook scripts), Rust and package lists were never checked. | The web scan was first built for JS/TS web apps, and nobody checked which file types it actually read. | 13 Python, 8 Rust and 2 package-list checks, plus `scan --packages` (PR #4) | `tests/rules/python-rust.test.ts`, `tests/scanner/web-discovery-langs.test.ts` |
-| until 2026-12-29 | `tests/purple-team/` never ran in `npm test`. | `scripts/test-batch.mjs` lists files by hand, and the folder was never added. | Added to the misc batch (PR #4) | The 10 purple-team tests now run every time. Lesson: after adding a test folder, check that `npm test` really runs it. |
-| 2026-11-24 to 2026-11-29 | Tests failed on GitHub's Windows machine. | Windows line endings (`\r\n`) broke tests that expected `\n`. | 363b0a5, e24460b, 11449b6, plus `.gitattributes` | `tests/action.test.ts` now accepts both |
+| Date | What failed | How it failed | Why it failed | Fix | Test added |
+|---|---|---|---|---|---|
+| 2026-11-23 to 2026-12-28 | `--web` read only JavaScript/TypeScript. Python (except AI hook scripts), Rust and package lists were never checked. | The file finder dropped `.py`, `.rs` and lock files without a warning, so a Python app looked clean. | The scan was built for JS/TS web apps, and no test checked which file types it really read. | 13 Python, 8 Rust and 2 package-list checks, plus `scan --packages` (PR #4) | `tests/rules/python-rust.test.ts`, `tests/scanner/web-discovery-langs.test.ts` |
+| until 2026-12-29 | `tests/purple-team/` never ran in `npm test`. | `npm test` showed all green while 10 tests were skipped silently. | `scripts/test-batch.mjs` lists folders by hand, and nobody compared its list with the test folders. | Added to the misc batch (PR #4) | The 10 purple-team tests now run every time. Lesson: after adding a test folder, check that `npm test` really runs it. |
+| 2026-11-24 to 2026-11-29 | Tests failed on GitHub's Windows machine. | Text compares failed because each line ended in an extra `\r`. | Windows line endings (`\r\n`) and tests written only on Linux. | 363b0a5, e24460b, 11449b6, plus `.gitattributes` | `tests/action.test.ts` now accepts both |
 
 ## PR #4 review findings (2026-12-29)
 
 All fixed in commit 5910c8a, with tests in `tests/rules/python-rust.test.ts` and `tests/supply-chain/osv.test.ts`.
 
-| What failed | Cause | Fix |
+| What failed (how) | Why it failed | Fix |
 |---|---|---|
 | A Rust test module with `"{"` or `'{'` hid the rest of the file. | Brace matching counted braces inside strings. | Strings and char literals are skipped. A module that never closes hides nothing. |
 | A Rust test module with an extra `#[allow]` line wasn't ignored. | The header pattern allowed no other attributes. | Extra attributes are allowed. |
@@ -36,7 +36,7 @@ All fixed in commit 5910c8a, with tests in `tests/rules/python-rust.test.ts` and
 
 ## Desktop app and CI
 
-| Date | What failed | Cause | Fix | Test added |
+| Date | What failed (how) | Why it failed | Fix | Test added |
 |---|---|---|---|---|
 | 2026-12-22 | Startup items came back on after a restart (for example Riot Client). | The original method didn't use Task Manager's StartupApproved flag (details missing). | 64a6fc2 uses the StartupApproved flag | Rust unit tests check the commands. **Not confirmed on a real PC after a restart:** that's Dozen's smoke test. |
 | missing | `.github/workflows/desktop-build.yml` line 65 is rejected by GitHub ("Unrecognized named-value: 'secrets'"). | `secrets` can't be used in that `if:`. | Not fixed yet (`NEXT-STEPS.md` step 1) | None yet |
@@ -44,6 +44,12 @@ All fixed in commit 5910c8a, with tests in `tests/rules/python-rust.test.ts` and
 | 2026-12 (exact dates missing) | GitHub Actions runs are blocked by billing. | Account billing limit. | Tests are run locally or in a cloud machine and reported as such. | None |
 | 2026-12-22 | The 22 Dec installer was built, but nobody ran it. | No record of a test run. | Waits on Dozen's smoke test | None |
 | missing | README said 274 checks when the real number was 285. | Counts are updated by hand. | Not fixed yet | None. Idea: a test that compares the README count with the rule list. |
+
+## Patterns behind these failures
+
+- **The code was never checked against what it claimed.** The scan "checked web apps" but nobody listed the file types it read, and `npm test` was "all tests" without the purple-team folder. Next time, write a test that checks the claim itself, such as which file types are read or which folders run.
+- **Edge cases were only found by a second reader.** All 12 review findings were inputs the first author didn't try. Next time, run the second review before the PR, not after.
+- **Platform gaps.** Windows line endings, a busy Mac runner and blocked CI. Next time, test on all three systems before calling it done.
 
 ## Records not found
 

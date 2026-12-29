@@ -4,7 +4,7 @@ Dozen's rules and skills for AI tools live in his private repo ijioku/ori-kit (R
 
 Then read `HANDOFF.md`, `NEXT-STEPS.md` and `docs/STATUS.md`.
 
-Before each work round, also read `docs/FAILURES-LOG.md` (past failures, their causes and the tests that guard them), and add an entry for anything that fails.
+Before each work round, also read `docs/FAILURES-LOG.md` (how and why past work failed) and `docs/SUCCESSES-LOG.md` (how and why past work succeeded, and the success and failure rates per round). Keep a change only if the success rates go up or stay at 100% and failures and false alarms don't go up. At the end of each round, add any new failures and successes, plus a row of real numbers to the rate table.
 
 ## What this project is
 
