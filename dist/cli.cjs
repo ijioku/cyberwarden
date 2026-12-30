@@ -4005,6 +4005,101 @@ function matchingBrace(code, open2) {
   }
   return -1;
 }
+function maskRuby(content) {
+  let out = "";
+  let i2 = 0;
+  const pendingHeredocs = [];
+  const closers = { "(": ")", "[": "]", "{": "}", "<": ">" };
+  while (i2 < content.length) {
+    const ch = content[i2];
+    if (ch === "\n" && pendingHeredocs.length > 0) {
+      out += ch;
+      let j2 = i2 + 1;
+      for (const word of pendingHeredocs.splice(0)) {
+        while (j2 < content.length) {
+          const end = content.indexOf("\n", j2);
+          const line = content.substring(j2, end === -1 ? content.length : end);
+          j2 = end === -1 ? content.length : end + 1;
+          if (line.trim() === word) break;
+        }
+      }
+      out += content.substring(i2 + 1, j2);
+      i2 = j2;
+      continue;
+    }
+    if (ch === "=" && (i2 === 0 || content[i2 - 1] === "\n") && content.startsWith("=begin", i2)) {
+      const endMatch = /\n=end\b[^\n]*/.exec(content.substring(i2));
+      const stop = endMatch ? i2 + endMatch.index + endMatch[0].length : content.length;
+      out += blank(content.substring(i2, stop));
+      i2 = stop;
+      continue;
+    }
+    if (ch === "#") {
+      const end = content.indexOf("\n", i2);
+      const stop = end === -1 ? content.length : end;
+      out += blank(content.substring(i2, stop));
+      i2 = stop;
+      continue;
+    }
+    const heredoc = ch === "<" ? /^<<[~-]?(["'`]?)([A-Za-z_]\w*)\1/.exec(content.substring(i2, i2 + 80)) : null;
+    if (heredoc) {
+      pendingHeredocs.push(heredoc[2]);
+      out += heredoc[0];
+      i2 += heredoc[0].length;
+      continue;
+    }
+    const percent = ch === "%" ? /^%[qQwWiIxs]?([([{<|!/])/.exec(content.substring(i2, i2 + 3)) : null;
+    if (percent && !/[\w)\]]\s*$/.test(content.substring(Math.max(0, i2 - 3), i2))) {
+      const open2 = percent[1];
+      const close = closers[open2] ?? open2;
+      let depth = 1;
+      let j2 = i2 + percent[0].length;
+      while (j2 < content.length && depth > 0) {
+        if (content[j2] === "\\") {
+          j2 += 2;
+          continue;
+        }
+        if (content[j2] === open2 && close !== open2) depth++;
+        else if (content[j2] === close) depth--;
+        j2++;
+      }
+      out += content.substring(i2, j2);
+      i2 = j2;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      let j2 = i2 + 1;
+      let interp = 0;
+      while (j2 < content.length) {
+        if (content[j2] === "\\") {
+          j2 += 2;
+          continue;
+        }
+        if (ch !== "'" && content[j2] === "#" && content[j2 + 1] === "{") {
+          interp++;
+          j2 += 2;
+          continue;
+        }
+        if (interp > 0 && content[j2] === "}") {
+          interp--;
+          j2++;
+          continue;
+        }
+        if (interp === 0 && content[j2] === ch) {
+          j2++;
+          break;
+        }
+        j2++;
+      }
+      out += content.substring(i2, j2);
+      i2 = j2;
+      continue;
+    }
+    out += ch;
+    i2++;
+  }
+  return out;
+}
 function readCallArgs(code, open2, max = 2e3) {
   let depth = 0;
   let quote = "";
@@ -4114,7 +4209,7 @@ var init_dependencies = __esm({
     packageSourceRule = {
       id: "webapp-deps-package-source",
       name: "Packages: risky package sources",
-      description: "Finds --extra-index-url (dependency confusion), plain-http package indexes, --trusted-host, and Cargo registries over plain http.",
+      description: "Finds --extra-index-url (dependency confusion), plain-http package indexes, --trusted-host, Cargo registries and Gemfile sources over plain http, and Gemfiles with more than one global source.",
       severity: "high",
       category: "webapp",
       check(file2) {
@@ -4152,6 +4247,37 @@ var init_dependencies = __esm({
             );
           }
         }
+        if (name === "gemfile") {
+          for (const match of findAll(file2.content, /^[ \t]*source\s*\(?\s*["']http:\/\/[^\n]*/gm)) {
+            add(
+              out,
+              file2,
+              match.index ?? 0,
+              "high",
+              "Gems are downloaded without HTTPS protection",
+              "Gems fetched over plain http can be swapped for malware by anyone on the network.",
+              "Use https://rubygems.org",
+              'source "http://rubygems.org"',
+              'source "https://rubygems.org"',
+              "webapp-deps-package-source"
+            );
+          }
+          const sources = findAll(file2.content, /^source\s*\(?\s*["'][^"']+["']\s*\)?\s*$/gm);
+          if (sources.length > 1) {
+            add(
+              out,
+              file2,
+              sources[1].index ?? 0,
+              "high",
+              "More than one gem source is used for all gems (dependency confusion risk)",
+              "With two global sources, Bundler can pick a public gem that has the same name as your private one, so anyone could upload a fake version.",
+              'Keep one global source and put private gems in a source "..." do ... end block',
+              'source "https://rubygems.org"\nsource "https://gems.mycompany.com"',
+              'source "https://rubygems.org"\nsource "https://gems.mycompany.com" do\n  gem "private-gem"\nend',
+              "webapp-deps-package-source"
+            );
+          }
+        }
         if (name === "cargo.toml") {
           for (const match of findAll(file2.content, /^[ \t]*(?:index|registry)\s*=\s*["']http:\/\/[^\n]*/gim)) {
             add(
@@ -4174,7 +4300,7 @@ var init_dependencies = __esm({
     unpinnedRule = {
       id: "webapp-deps-unpinned",
       name: "Packages: sources that can change under you",
-      description: 'Finds git packages without a fixed commit and version = "*" wildcards in Cargo.toml and requirement files.',
+      description: 'Finds git packages without a fixed commit (Cargo.toml, requirement files, Gemfile) and version = "*" wildcards in Cargo.toml.',
       severity: "medium",
       category: "webapp",
       check(file2) {
@@ -4208,6 +4334,23 @@ var init_dependencies = __esm({
               'Give a real version range like "1.4"',
               'serde = "*"',
               'serde = "1.0"',
+              "webapp-deps-unpinned"
+            );
+          }
+        }
+        if (name === "gemfile") {
+          for (const match of findAll(file2.content, /^[ \t]*gem\s+["'][^"']+["'][^\n]*\b(?:git|github):[^\n]*/gm)) {
+            if (/\bref:/.test(match[0])) continue;
+            add(
+              out,
+              file2,
+              match.index ?? 0,
+              "medium",
+              "A gem comes from git without a fixed commit",
+              "A branch or tag can be moved to new code at any time, so the next bundle install may pull in changes nobody reviewed.",
+              'Pin the exact commit with ref: "<commit hash>"',
+              'gem "foo", git: "https://github.com/x/foo"',
+              'gem "foo", git: "https://github.com/x/foo", ref: "3f2a9c1"',
               "webapp-deps-unpinned"
             );
           }
@@ -4288,6 +4431,8 @@ function classifyWebFile(fileName2, relativePath = fileName2) {
   if (/^test_[\w-]*\.pyw?$|_test\.pyw?$|^conftest\.py$/.test(name)) return null;
   if (PYTHON_EXTENSIONS.has(ext)) return "web-python";
   if (ext === ".rs") return "web-rust";
+  if (/_(?:spec|test)\.rb$/.test(name)) return null;
+  if (ext === ".rb") return "web-ruby";
   if (ext === ".html" || ext === ".htm") return "web-html";
   return null;
 }
@@ -4398,6 +4543,8 @@ var init_web_discovery = __esm({
       "uv.lock",
       "pipfile",
       "pipfile.lock",
+      "gemfile",
+      "gemfile.lock",
       "package-lock.json"
     ]);
     MAX_FILE_BYTES = 512 * 1024;
@@ -13512,7 +13659,7 @@ var require_YAMLMap = __commonJS({
       static from(schema, obj, ctx) {
         const { keepUndefined, replacer } = ctx;
         const map2 = new this(schema);
-        const add2 = (key, value) => {
+        const add3 = (key, value) => {
           if (typeof replacer === "function")
             value = replacer.call(obj, key, value);
           else if (Array.isArray(replacer) && !replacer.includes(key))
@@ -13522,10 +13669,10 @@ var require_YAMLMap = __commonJS({
         };
         if (obj instanceof Map) {
           for (const [key, value] of obj)
-            add2(key, value);
+            add3(key, value);
         } else if (obj && typeof obj === "object") {
           for (const key of Object.keys(obj))
-            add2(key, obj[key]);
+            add3(key, obj[key]);
         }
         if (typeof schema.sortMapEntries === "function") {
           map2.items.sort(schema.sortMapEntries);
@@ -29083,6 +29230,483 @@ var init_rust = __esm({
   }
 });
 
+// src/rules/ruby.ts
+function isRuby(file2) {
+  return file2.type === "web-ruby";
+}
+function rubyArgs(code, after) {
+  let i2 = after;
+  while (code[i2] === " " || code[i2] === "	") i2++;
+  if (code[i2] === "(") return readCallArgs(code, i2);
+  const end = code.indexOf("\n", i2);
+  return code.substring(i2, end === -1 ? code.length : end);
+}
+function splitArgs2(args) {
+  const parts = [];
+  let depth = 0;
+  let quote = "";
+  let start = 0;
+  for (let i2 = 0; i2 < args.length; i2++) {
+    const ch = args[i2];
+    if (quote) {
+      if (ch === "\\") {
+        i2++;
+        continue;
+      }
+      if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      continue;
+    }
+    if ("([{".includes(ch)) depth++;
+    if (")]}".includes(ch)) depth--;
+    if (ch === "," && depth === 0) {
+      parts.push(args.substring(start, i2).trim());
+      start = i2 + 1;
+    }
+  }
+  parts.push(args.substring(start).trim());
+  return parts.filter((part) => part !== "");
+}
+function heredocBody(code, arg, at2) {
+  const start = /^<<[~-]?(["`]?)([A-Za-z_]\w*)\1/.exec(arg.trim());
+  if (!start) return "";
+  const lineEnd = code.indexOf("\n", at2);
+  if (lineEnd === -1) return "";
+  const end = new RegExp(`^\\s*${start[2]}\\s*$`, "m").exec(code.substring(lineEnd + 1));
+  return code.substring(lineEnd + 1, end ? lineEnd + 1 + end.index : code.length);
+}
+function isBuiltString2(arg, code = "", at2 = 0) {
+  const text = arg.trim();
+  if (/^(?:"[^"]*#\{|`[^`]*#\{|%[QWIx]?[([{<|!][^\n]*#\{)/.test(text)) return true;
+  if (/^<<[~-]?["`]?[A-Za-z_]/.test(text) && heredocBody(code, text, at2).includes("#{")) return true;
+  if (/["']\s*\+|\+\s*["']/.test(text)) return true;
+  return /["']\s*%\s*[\w([]/.test(text) || /^(?:format|sprintf)\s*\(/.test(text);
+}
+function isPlainLiteral2(arg) {
+  const text = arg.trim();
+  return /^(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\#]|\\.|#(?!\{))*"|:\w+)$/.test(text);
+}
+function rubyRule(meta3, checker) {
+  return {
+    ...meta3,
+    // Every rule here counts toward the Web App score
+    category: "webapp",
+    check(file2) {
+      if (!isRuby(file2)) return [];
+      const code = maskRuby(file2.content);
+      const out = [];
+      checker(file2, code, out);
+      return onePerLine(out, meta3.id);
+    }
+  };
+}
+function add2(out, ruleId, severity, file2, index, title, description, fixDescription, before, after) {
+  out.push(makeLangFinding({ ruleId, severity, file: file2, index, title, description, fixDescription, before, after }));
+}
+var UNTRUSTED2, SECRET_WORD2, codeExecRule2, shellRule2, sqlRule3, deserializeRule2, xssRule, tlsRule3, massAssignRule, redirectRule, pathRule3, weakCryptoRule3, csrfRule, rubyRules;
+var init_ruby = __esm({
+  "src/rules/ruby.ts"() {
+    "use strict";
+    init_lang_source();
+    UNTRUSTED2 = /\bparams\b|\brequest\s*\.|\bcookies\s*\[|\bsession\s*\[|\bgets\b|\bARGV\b|\bSTDIN\b/;
+    SECRET_WORD2 = /\b\w*(?:password|passwd|pwd|secret|token|api_?key|otp|nonce|salt|session|reset|verification)\w*\b/i;
+    codeExecRule2 = rubyRule(
+      {
+        id: "webapp-rb-code-exec",
+        name: "Ruby: running changing text as code",
+        description: "Finds eval, instance_eval, class_eval and module_eval on changing text, send/public_send with a method name from the request, and constantize on request values.",
+        severity: "critical"
+      },
+      (file2, code, out) => {
+        for (const match of findAll(code, /(?<![\w:])(?:eval|instance_eval|class_eval|module_eval)\b(?![?!])/g)) {
+          const args = rubyArgs(code, (match.index ?? 0) + match[0].length);
+          if (/^\s*(?:do\b|\{)/.test(args) || args.trim() === "") continue;
+          const first = splitArgs2(args)[0] ?? "";
+          if (isPlainLiteral2(first)) continue;
+          add2(
+            out,
+            "webapp-rb-code-exec",
+            UNTRUSTED2.test(args) ? "critical" : "high",
+            file2,
+            match.index ?? 0,
+            "eval runs text as Ruby code",
+            "eval and its relatives run whatever text they get as real Ruby code. If any part of that text comes from a user, a file or the network, an attacker can run their own commands on your server.",
+            "Don't run text as code: use a fixed lookup table or a safe parser (JSON.parse) for data",
+            "eval(params[:expr])",
+            "OPERATIONS.fetch(params[:op])  # a fixed list of allowed actions"
+          );
+        }
+        for (const match of findAll(code, /\.\s*(?:send|public_send|__send__|try)\s*\(?\s*(?:params|request\.|cookies\[)/g)) {
+          add2(
+            out,
+            "webapp-rb-code-exec",
+            "critical",
+            file2,
+            match.index ?? 0,
+            "A visitor chooses which method gets called",
+            "send() calls any method by name, including private ones like system or destroy. Taking that name from the request lets a visitor run code or delete data.",
+            "Check the name against a fixed list of allowed methods first",
+            "user.send(params[:field])",
+            "user.public_send(params[:field]) if %w[name email].include?(params[:field])"
+          );
+        }
+        for (const match of findAll(code, /\.\s*(?:constantize|safe_constantize)\b/g)) {
+          if (!UNTRUSTED2.test(lineTextAt(code, match.index ?? 0))) continue;
+          add2(
+            out,
+            "webapp-rb-code-exec",
+            "high",
+            file2,
+            match.index ?? 0,
+            "Visitor text is turned into a class name",
+            "constantize on request values lets a visitor pick any class in your app, and some classes run code or touch files when created.",
+            "Map allowed names to classes with a fixed hash",
+            "params[:type].constantize.new",
+            '{ "post" => Post, "page" => Page }.fetch(params[:type]).new'
+          );
+        }
+      }
+    );
+    shellRule2 = rubyRule(
+      {
+        id: "webapp-rb-shell-injection",
+        name: "Ruby: shell commands built from changing text",
+        description: "Finds system, exec, spawn, IO.popen and Open3 with one built string, backticks and %x() with #{...}, and Kernel#open on request values (which runs commands for names starting with |).",
+        severity: "critical"
+      },
+      (file2, code, out) => {
+        const description = "A single command string runs through the shell, where characters like ; | & and $( ) start new commands. If part of it comes from a user or a file name, they can run their own commands on the server.";
+        for (const match of findAll(code, /(?<![\w.])(?:Kernel\s*\.\s*)?(?:system|exec|spawn)\b|\bProcess\s*\.\s*spawn\b|\bIO\s*\.\s*popen\b|\bOpen3\s*\.\s*(?:capture2e?|capture3|popen2e?|popen3|pipeline\w*)\b/g)) {
+          const args = rubyArgs(code, (match.index ?? 0) + match[0].length);
+          const parts = splitArgs2(args).filter((part) => !/^\{/.test(part));
+          if (parts.length !== 1) continue;
+          if (!isBuiltString2(parts[0], code, match.index ?? 0) && !UNTRUSTED2.test(parts[0])) continue;
+          add2(
+            out,
+            "webapp-rb-shell-injection",
+            "critical",
+            file2,
+            match.index ?? 0,
+            "A shell command is built from changing text",
+            description,
+            'Pass the program and each value as separate arguments: system("convert", name, "out.png")',
+            'system("convert #{name} out.png")',
+            'system("convert", name, "out.png")'
+          );
+        }
+        for (const match of findAll(code, /`[^`\n]*#\{|%x[([{<|!][^\n]*#\{/g)) {
+          add2(
+            out,
+            "webapp-rb-shell-injection",
+            "critical",
+            file2,
+            match.index ?? 0,
+            "A shell command is built from changing text",
+            description,
+            "Use Open3.capture2 with separate arguments instead of backticks",
+            "`ping -c 1 #{host}`",
+            'Open3.capture2("ping", "-c", "1", host)'
+          );
+        }
+        for (const match of findAll(code, /(?<![\w.])(?:Kernel\s*\.\s*)?open\s*\(?\s*(?:params|request\.|cookies\[|"\|)/g)) {
+          add2(
+            out,
+            "webapp-rb-shell-injection",
+            "critical",
+            file2,
+            match.index ?? 0,
+            "open() can run a command from a file name",
+            "Kernel#open treats a name starting with | as a command to run. A visitor who controls the name can run anything on the server.",
+            "Use File.open (or File.read) for files and URI(url).open only for checked web addresses",
+            "open(params[:file])",
+            "File.open(safe_path(params[:file]))"
+          );
+        }
+      }
+    );
+    sqlRule3 = rubyRule(
+      {
+        id: "webapp-rb-sql-injection",
+        name: "Ruby: SQL built from changing text",
+        description: "Finds ActiveRecord where/order/group/pluck/select/joins/having/from, find_by_sql, update_all, delete_all and connection.execute/exec_query/select_all given SQL built with #{...}, + or %, including heredocs, and order/group/pluck given request values.",
+        severity: "critical"
+      },
+      (file2, code, out) => {
+        const sinks = /(?:\.\s*|(?<![\w.:@$]))(?:where|not|rewhere|find_by_sql|count_by_sql|select|joins|order|reorder|group|having|pluck|from|lock|update_all|delete_all|execute|exec_query|exec_update|exec_delete|select_all|select_one|select_value|select_values|select_rows|query|find_by)\b/g;
+        for (const match of findAll(code, sinks)) {
+          const args = rubyArgs(code, (match.index ?? 0) + match[0].length);
+          if (/^\s*(?:do\b|\{)/.test(args)) continue;
+          const first = splitArgs2(args)[0] ?? "";
+          const built = isBuiltString2(first, code, match.index ?? 0);
+          const rawParam = /^(?:order|reorder|group|pluck|select|from|lock)/.test(match[0].replace(/^\.\s*/, "")) && /^(?:params|request\.|cookies\[)/.test(first);
+          if (!built && !rawParam) continue;
+          add2(
+            out,
+            "webapp-rb-sql-injection",
+            built ? "critical" : "high",
+            file2,
+            match.index ?? 0,
+            "SQL is built from changing text",
+            "Putting values into SQL with #{...} or + lets anyone who controls a value change the query itself, for example reading every user or deleting tables (SQL injection). ActiveRecord only protects you when values are passed separately.",
+            'Use placeholders (where("name = ?", name)) or a hash (where(name: name)); for order, check the column against a fixed list',
+            `User.where("email = '#{params[:email]}'")`,
+            "User.where(email: params[:email])"
+          );
+        }
+      }
+    );
+    deserializeRule2 = rubyRule(
+      {
+        id: "webapp-rb-unsafe-deserialize",
+        name: "Ruby: unsafe loading of saved data",
+        description: "Finds Marshal.load, YAML/Psych.unsafe_load, YAML.load (unsafe before Psych 4 / Ruby 3.1), Oj.load without a safe mode, and JSON.load.",
+        severity: "high"
+      },
+      (file2, code, out) => {
+        const fix = "Use JSON.parse, or YAML.safe_load with a short list of permitted classes";
+        for (const match of findAll(code, /\bMarshal\s*\.\s*(?:load|restore)\b|\b(?:YAML|Psych)\s*\.\s*(?:unsafe_load|unsafe_load_file|load_documents)\b/g)) {
+          const args = rubyArgs(code, (match.index ?? 0) + match[0].length);
+          add2(
+            out,
+            "webapp-rb-unsafe-deserialize",
+            UNTRUSTED2.test(args) ? "critical" : "high",
+            file2,
+            match.index ?? 0,
+            "Loading this data can run hidden code",
+            "Marshal and unsafe YAML loading can rebuild any Ruby object, and crafted data can use that to run commands (this is how many Rails apps were hacked). Only load data your own app wrote and kept where nobody else can change it.",
+            fix,
+            "Marshal.load(cookies[:cart])",
+            "JSON.parse(cookies[:cart])"
+          );
+        }
+        for (const match of findAll(code, /\b(?:YAML|Psych)\s*\.\s*(?:load|load_file)\b(?!_)|\bOj\s*\.\s*load\b|\bJSON\s*\.\s*load\b/g)) {
+          const args = rubyArgs(code, (match.index ?? 0) + match[0].length);
+          if (/^Oj/.test(match[0]) && /mode:\s*:(?:strict|compat|null)/.test(args)) continue;
+          add2(
+            out,
+            "webapp-rb-unsafe-deserialize",
+            "medium",
+            file2,
+            match.index ?? 0,
+            "Data is loaded in a way that can build any object",
+            "On older Ruby (before 3.1) YAML.load can build any object. Oj.load's default mode and JSON.load can also create objects from the data. Crafted input can use this to run code or change data.",
+            fix,
+            "YAML.load(params[:config])",
+            "YAML.safe_load(params[:config], permitted_classes: [Date])"
+          );
+        }
+      }
+    );
+    xssRule = rubyRule(
+      {
+        id: "webapp-rb-xss",
+        name: "Ruby: visitor text marked as safe HTML",
+        description: "Finds .html_safe on built strings or request values, and raw() given them.",
+        severity: "high"
+      },
+      (file2, code, out) => {
+        for (const match of findAll(code, /\.\s*html_safe\b|(?<![\w.])raw\s*\(?/g)) {
+          const line = lineTextAt(code, match.index ?? 0);
+          const subject = match[0].startsWith("raw") ? rubyArgs(code, (match.index ?? 0) + match[0].length) : line.substring(0, line.indexOf(".html_safe") === -1 ? line.length : line.indexOf(".html_safe"));
+          if (!/#\{/.test(subject) && !UNTRUSTED2.test(subject)) continue;
+          add2(
+            out,
+            "webapp-rb-xss",
+            "high",
+            file2,
+            match.index ?? 0,
+            "Visitor text is marked as safe HTML",
+            "html_safe and raw switch off Rails' automatic escaping. If the text includes anything a visitor typed, they can add <script> tags that run in other people's browsers (XSS).",
+            "Let Rails escape it, or use sanitize() / content_tag with the user text as content",
+            '"<b>#{comment}</b>".html_safe',
+            "content_tag(:b, comment)"
+          );
+        }
+      }
+    );
+    tlsRule3 = rubyRule(
+      {
+        id: "webapp-rb-tls-off",
+        name: "Ruby: HTTPS certificate checks switched off",
+        description: "Finds OpenSSL::SSL::VERIFY_NONE and ssl_verify / verify_ssl options set to false.",
+        severity: "high"
+      },
+      (file2, code, out) => {
+        for (const match of findAll(code, /\bVERIFY_NONE\b|\b(?:ssl_verify(?:_peer|_mode|_host)?|verify_ssl|ssl_verifypeer|ssl_verifyhost)\b\s*(?::|=>|=)\s*(?:false|0)\b/g)) {
+          add2(
+            out,
+            "webapp-rb-tls-off",
+            "high",
+            file2,
+            match.index ?? 0,
+            "HTTPS certificate checking is switched off",
+            "Without the certificate check your app will talk to anyone pretending to be the real server, so someone on the network can read passwords and keys and change the replies.",
+            "Remove the setting; for a private certificate, add it with ca_file instead",
+            "http.verify_mode = OpenSSL::SSL::VERIFY_NONE",
+            "http.verify_mode = OpenSSL::SSL::VERIFY_PEER"
+          );
+        }
+      }
+    );
+    massAssignRule = rubyRule(
+      {
+        id: "webapp-rb-mass-assignment",
+        name: "Ruby: every request field accepted (mass assignment)",
+        description: "Finds params.permit! and to_unsafe_h, which let a visitor set any field such as admin or role.",
+        severity: "high"
+      },
+      (file2, code, out) => {
+        for (const match of findAll(code, /\.\s*permit!|\.\s*to_unsafe_h(?:ash)?\b/g)) {
+          add2(
+            out,
+            "webapp-rb-mass-assignment",
+            match[0].includes("permit") ? "high" : "medium",
+            file2,
+            match.index ?? 0,
+            "Every field from the request is accepted",
+            "permit! lets a visitor set any column, for example adding admin=true or changing someone else's user_id when they update their profile.",
+            "List the allowed fields with permit(:name, :email)",
+            "User.update(params.require(:user).permit!)",
+            "User.update(params.require(:user).permit(:name, :email))"
+          );
+        }
+      }
+    );
+    redirectRule = rubyRule(
+      {
+        id: "webapp-rb-open-redirect",
+        name: "Ruby: redirect to an address from the request",
+        description: "Finds redirect_to given params, cookies or the referer.",
+        severity: "high"
+      },
+      (file2, code, out) => {
+        for (const match of findAll(code, /\bredirect_to\s*\(?\s*(?:params|cookies\s*\[|request\.(?:referr?er|params|query_parameters))/g)) {
+          add2(
+            out,
+            "webapp-rb-open-redirect",
+            "high",
+            file2,
+            match.index ?? 0,
+            "Visitors are sent to an address from the request",
+            "Anyone can make a link to your site that bounces visitors to a fake login page. It looks trustworthy because it starts with your address (open redirect, used in phishing).",
+            "Only redirect to paths in your app, or to a fixed list of hosts",
+            "redirect_to params[:return_to]",
+            "redirect_to safe_return_path(params[:return_to]) || root_path"
+          );
+        }
+      }
+    );
+    pathRule3 = rubyRule(
+      {
+        id: "webapp-rb-path-traversal",
+        name: "Ruby: file paths from the request",
+        description: "Finds File/IO read, open, write and delete, send_file, File.join and FileUtils given request values.",
+        severity: "high"
+      },
+      (file2, code, out) => {
+        for (const match of findAll(code, /\b(?:File|IO)\s*\.\s*(?:read|open|write|binread|binwrite|readlines|foreach|delete|unlink|join|expand_path)\b|(?<![\w.])send_file\b|\bFileUtils\s*\.\s*(?:rm|rm_r|rm_rf|rm_f|cp|cp_r|mv|remove_file)\b|\bRails\s*\.\s*root\s*\.\s*join\b/g)) {
+          const args = rubyArgs(code, (match.index ?? 0) + match[0].length);
+          if (!UNTRUSTED2.test(args)) continue;
+          add2(
+            out,
+            "webapp-rb-path-traversal",
+            "high",
+            file2,
+            match.index ?? 0,
+            "A file path comes from the request",
+            "A visitor can send ../../ in a name to reach files outside the folder you meant, and read secrets like config/master.key or delete files.",
+            "Use File.basename on the name, then check the full path still starts with your folder",
+            'send_file Rails.root.join("uploads", params[:name])',
+            'send_file Rails.root.join("uploads", File.basename(params[:name]))'
+          );
+        }
+      }
+    );
+    weakCryptoRule3 = rubyRule(
+      {
+        id: "webapp-rb-weak-crypto",
+        name: "Ruby: weak hashing or guessable random numbers for secrets",
+        description: "Finds Digest::MD5/SHA1 on passwords or tokens, and rand/Random/sample/shuffle used to make secrets.",
+        severity: "medium"
+      },
+      (file2, code, out) => {
+        for (const match of findAll(code, /\bDigest\s*::\s*(?:MD5|SHA1)\b/g)) {
+          const line = lineTextAt(code, match.index ?? 0);
+          if (!SECRET_WORD2.test(line)) continue;
+          add2(
+            out,
+            "webapp-rb-weak-crypto",
+            /pass|pwd/i.test(line) ? "high" : "medium",
+            file2,
+            match.index ?? 0,
+            "MD5/SHA1 is used for a password or secret",
+            "MD5 and SHA1 are fast and broken, so stolen hashes can be cracked quickly.",
+            "Use has_secure_password (bcrypt) for passwords and OpenSSL::HMAC with SHA256 for signatures",
+            "Digest::MD5.hexdigest(password)",
+            "BCrypt::Password.create(password)"
+          );
+        }
+        for (const match of findAll(code, /(?<![\w.])rand\s*\(|\bRandom\s*\.\s*(?:rand|new)\b|\.\s*(?:sample|shuffle)\b/g)) {
+          const line = lineTextAt(code, match.index ?? 0);
+          if (!SECRET_WORD2.test(line)) continue;
+          add2(
+            out,
+            "webapp-rb-weak-crypto",
+            "medium",
+            file2,
+            match.index ?? 0,
+            "Secret values are made with guessable random numbers",
+            "rand and Random are not secret: after seeing some values an attacker can predict the rest, including reset tokens and codes.",
+            "Use SecureRandom for anything secret",
+            "token = rand(36**20).to_s(36)",
+            "token = SecureRandom.urlsafe_base64(24)"
+          );
+        }
+      }
+    );
+    csrfRule = rubyRule(
+      {
+        id: "webapp-rb-csrf-off",
+        name: "Ruby: CSRF protection switched off",
+        description: "Finds skip_before_action :verify_authenticity_token, skip_forgery_protection and allow_forgery_protection = false.",
+        severity: "medium"
+      },
+      (file2, code, out) => {
+        for (const match of findAll(code, /\bskip_(?:before_action|before_filter)\s+:verify_authenticity_token\b|\bskip_forgery_protection\b|\ballow_forgery_protection\s*=\s*false\b/g)) {
+          add2(
+            out,
+            "webapp-rb-csrf-off",
+            "medium",
+            file2,
+            match.index ?? 0,
+            "Protection against forged form posts is switched off",
+            "Without CSRF protection, another website can make a logged-in visitor's browser submit forms to your app, for example changing their email or sending money. API-only controllers that use tokens instead of cookies are the exception.",
+            "Keep protect_from_forgery on; for token-based APIs, inherit from ActionController::API instead",
+            "skip_before_action :verify_authenticity_token",
+            "class Api::BaseController < ActionController::API  # no cookie sessions, so no CSRF risk"
+          );
+        }
+      }
+    );
+    rubyRules = [
+      codeExecRule2,
+      shellRule2,
+      sqlRule3,
+      deserializeRule2,
+      xssRule,
+      tlsRule3,
+      massAssignRule,
+      redirectRule,
+      pathRule3,
+      weakCryptoRule3,
+      csrfRule
+    ];
+  }
+});
+
 // src/rules/purple-team.ts
 function lineAt(content, index) {
   return content.slice(0, index).split("\n").length;
@@ -29565,6 +30189,7 @@ function getBuiltinRules() {
     // Python, Rust and package-list rules.
     ...pythonRules,
     ...rustRules,
+    ...rubyRules,
     ...dependencyRules,
     // Purple-Team hardened rules.
     ...purpleTeamRules
@@ -29592,6 +30217,7 @@ var init_rules = __esm({
     init_webapp();
     init_python();
     init_rust();
+    init_ruby();
     init_dependencies();
     init_purple_team();
   }
@@ -29888,11 +30514,12 @@ var init_harness_adapters = __esm({
 var scanner_exports = {};
 __export(scanner_exports, {
   discoverConfigFiles: () => discoverConfigFiles,
-  scan: () => scan
+  scan: () => scan,
+  withExtraFindings: () => withExtraFindings
 });
 function scan(targetPath, options = {}) {
   const configTarget = discoverConfigFiles(targetPath);
-  const target = options.web ? withWebFiles(configTarget) : configTarget;
+  const target = options.web ? withWebFiles(configTarget, options.webLanguages ?? "all") : configTarget;
   const rules = [...getBuiltinRules(), ...options.extraRules ?? []];
   const findings = sortBySeverity([
     ...runRules(target.files, rules, target.path),
@@ -29902,9 +30529,14 @@ function scan(targetPath, options = {}) {
   const harnessAdapters = detectHarnessAdapters(targetPath);
   return { target, findings, skillHealth, harnessAdapters, ...options.web ? { webScan: true } : {} };
 }
-function withWebFiles(target) {
+function withExtraFindings(result, extra) {
+  if (extra.length === 0) return result;
+  const findings = [...result.findings, ...extra].sort((a2, b2) => (SEVERITY_ORDER_FOR_MERGE[a2.severity] ?? 9) - (SEVERITY_ORDER_FOR_MERGE[b2.severity] ?? 9));
+  return { ...result, findings };
+}
+function withWebFiles(target, languages) {
   const seen = new Set(target.files.map((file2) => file2.path));
-  const webFiles = discoverWebAppFiles(target.path).filter((file2) => !seen.has(file2.path));
+  const webFiles = discoverWebAppFiles(target.path).filter((file2) => !seen.has(file2.path) && (languages === "all" || !NEWER_WEB_TYPES.has(file2.type)));
   return { ...target, files: [...target.files, ...webFiles] };
 }
 function ruleAppliesToFile(rule, file2) {
@@ -30053,7 +30685,7 @@ function prefixTitle(title, prefix) {
 function withPrefixedDescription(finding, prefix) {
   return finding.description.startsWith(prefix) ? finding : { ...finding, description: `${prefix} ${finding.description}` };
 }
-var WEB_FILE_TYPES, WEB_CODE_TYPES, WEB_SHARED_RULE_IDS;
+var WEB_FILE_TYPES, NEWER_WEB_TYPES, WEB_CODE_TYPES, WEB_SHARED_RULE_IDS, SEVERITY_ORDER_FOR_MERGE;
 var init_scanner = __esm({
   "src/scanner/index.ts"() {
     "use strict";
@@ -30073,10 +30705,14 @@ var init_scanner = __esm({
       // Python, Rust and package-list files (CyberWarden hardening, Dec 2026)
       "web-python",
       "web-rust",
-      "web-manifest"
+      "web-manifest",
+      // Ruby files (CyberWarden round 2, Dec 30)
+      "web-ruby"
     ]);
-    WEB_CODE_TYPES = /* @__PURE__ */ new Set(["web-code", "web-html", "web-python", "web-rust"]);
+    NEWER_WEB_TYPES = /* @__PURE__ */ new Set(["web-python", "web-rust", "web-ruby", "web-manifest"]);
+    WEB_CODE_TYPES = /* @__PURE__ */ new Set(["web-code", "web-html", "web-python", "web-rust", "web-ruby"]);
     WEB_SHARED_RULE_IDS = /* @__PURE__ */ new Set(["secrets-hardcoded"]);
+    SEVERITY_ORDER_FOR_MERGE = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
   }
 });
 
@@ -66554,11 +67190,11 @@ var import_node_path28 = require("path");
 var import_node_path29 = require("path");
 var import_node_fs24 = require("fs");
 init_scanner();
-init_web_discovery();
 
 // src/supply-chain/osv.ts
 init_dist();
 init_dependencies();
+init_web_discovery();
 var MAX_PACKAGES = 5e3;
 var BATCH_SIZE = 1e3;
 var MAX_RESPONSE_BYTES = 20 * 1024 * 1024;
@@ -66635,6 +67271,22 @@ function fromPyproject(file2) {
   const optional2 = isRecord3(project["optional-dependencies"]) ? Object.values(project["optional-dependencies"]).flat() : [];
   return [...main, ...optional2].filter((entry) => typeof entry === "string").map(parseRequirement).filter((req) => req !== null).map((req) => ({ ecosystem: "PyPI", name: req.name, version: req.version, file: file2.path }));
 }
+function fromGemfileLock(file2) {
+  const out = [];
+  let section = "";
+  for (const line of file2.content.split(/\r?\n/)) {
+    if (/^[A-Z][A-Z ]*$/.test(line)) {
+      section = line.trim();
+      continue;
+    }
+    if (section !== "GEM") continue;
+    const match = /^ {4}([A-Za-z0-9][\w.-]*) \(([^)\s]+)\)$/.exec(line);
+    if (!match) continue;
+    const version2 = match[2].replace(/-(?:x86|x64|arm|aarch|universal|java|mingw|mswin|darwin|linux|musl)[\w.-]*$/i, "");
+    out.push({ ecosystem: "RubyGems", name: match[1], version: version2, file: file2.path });
+  }
+  return out;
+}
 function fromPackageLock(file2) {
   const data = readJson(file2.content);
   if (!isRecord3(data)) return [];
@@ -66667,6 +67319,7 @@ function extractLockedPackages(files) {
     else if (name === "pipfile.lock") all.push(...fromPipfileLock(file2));
     else if (name === "pyproject.toml") all.push(...fromPyproject(file2));
     else if (name === "package-lock.json") all.push(...fromPackageLock(file2));
+    else if (name === "gemfile.lock") all.push(...fromGemfileLock(file2));
     else if (isRequirementsFile(file2.path)) all.push(...fromRequirements(file2));
   }
   const seen = /* @__PURE__ */ new Set();
@@ -66833,6 +67486,15 @@ async function checkPackagesWithOsv(files, options = {}) {
     });
   });
   return { status: "checked", packagesChecked: packages.length, vulnerablePackages: findings.length, findings };
+}
+async function checkPackagesInFolder(targetPath, options = {}) {
+  const lockFiles = discoverWebAppFiles(targetPath).filter((file2) => file2.type === "web-manifest");
+  return checkPackagesWithOsv(lockFiles, options);
+}
+function describePackageCheck(check2) {
+  if (check2.status === "nothing-to-check") return "Package check: no lock files with exact versions found";
+  if (check2.status === "checked") return `Package check: ${check2.packagesChecked} package versions checked on OSV.dev, ${check2.vulnerablePackages} with known problems`;
+  return `Package check skipped: ${check2.error ?? "OSV.dev could not be reached"}. The rest of the scan still ran.`;
 }
 
 // src/rules/external.ts
@@ -72778,6 +73440,8 @@ var MCP_TOOLS = [
       properties: {
         path: { type: "string", description: "Absolute or relative path to the folder to scan" },
         web: { type: "boolean", description: "Also scan website and web-app code (default: false)" },
+        // Opt-in OSV.dev check of exact package versions in lock files (needs internet; turns on web)
+        packages: { type: "boolean", description: "Also check lock files (Cargo.lock, requirements.txt, poetry.lock, uv.lock, Pipfile.lock, Gemfile.lock, package-lock.json) against the free OSV.dev list of known vulnerable versions. Needs internet; turns on web (default: false)" },
         minSeverity: {
           type: "string",
           enum: ["critical", "high", "medium", "low", "info"],
@@ -72794,6 +73458,8 @@ var MCP_TOOLS = [
       type: "object",
       properties: {
         path: { type: "string", description: "Absolute or relative path to the project folder" },
+        // Opt-in OSV.dev check of exact package versions in lock files (needs internet; turns on web)
+        packages: { type: "boolean", description: "Also check lock files (Cargo.lock, requirements.txt, poetry.lock, uv.lock, Pipfile.lock, Gemfile.lock, package-lock.json) against the free OSV.dev list of known vulnerable versions. Needs internet; turns on web (default: false)" },
         minSeverity: {
           type: "string",
           enum: ["critical", "high", "medium", "low", "info"],
@@ -72814,14 +73480,16 @@ var MCP_TOOLS = [
           type: "string",
           description: "Where to save the HTML file (default: cyberwarden-report.html inside the target folder)"
         },
-        web: { type: "boolean", description: "Also scan website and web-app code (default: true)" }
+        web: { type: "boolean", description: "Also scan website and web-app code (default: true)" },
+        // Opt-in OSV.dev check of exact package versions in lock files (needs internet; turns on web)
+        packages: { type: "boolean", description: "Also check lock files (Cargo.lock, requirements.txt, poetry.lock, uv.lock, Pipfile.lock, Gemfile.lock, package-lock.json) against the free OSV.dev list of known vulnerable versions. Needs internet; turns on web (default: false)" }
       },
       required: ["path"]
     }
   }
 ];
-function runSecurityScan(targetPath, web) {
-  return calculateScore(scan(targetPath, { web }));
+function runSecurityScan(targetPath, web, extra = []) {
+  return calculateScore(withExtraFindings(scan(targetPath, { web }), extra));
 }
 function filterFindingsBySeverity(findings, minSeverity) {
   const idx = SEVERITY_ORDER.indexOf(minSeverity ?? "low");
@@ -72831,7 +73499,9 @@ function filterFindingsBySeverity(findings, minSeverity) {
     return fIdx !== -1 && fIdx <= cutoff;
   });
 }
-function callMcpTool(name, args, version2) {
+function callMcpTool(name, args, version2, packageCheck) {
+  const extra = packageCheck?.findings ?? [];
+  const packages = packageCheck ? { status: packageCheck.status, checked: packageCheck.packagesChecked, vulnerable: packageCheck.vulnerablePackages, message: describePackageCheck(packageCheck) } : void 0;
   const rawPath = typeof args.path === "string" ? args.path.trim() : "";
   if (!rawPath) {
     return {
@@ -72847,13 +73517,15 @@ function callMcpTool(name, args, version2) {
     };
   }
   if (name === "scan_folder" || name === "scan_web") {
-    const web = name === "scan_web" ? true : args.web === true;
+    const web = name === "scan_web" ? true : args.web === true || packageCheck !== void 0;
     const minSeverity = typeof args.minSeverity === "string" ? args.minSeverity : "low";
-    const report = runSecurityScan(resolvedPath, web);
+    const report = runSecurityScan(resolvedPath, web, extra);
     const filtered = filterFindingsBySeverity(report.findings, minSeverity);
     const payload = {
       targetPath: report.targetPath,
       web,
+      // Only present when the call asked for the package check
+      ...packages ? { packages } : {},
       grade: report.score.grade,
       score: report.score.numericScore,
       summary: report.summary,
@@ -72874,8 +73546,8 @@ function callMcpTool(name, args, version2) {
     };
   }
   if (name === "generate_dashboard") {
-    const web = args.web !== false;
-    const report = runSecurityScan(resolvedPath, web);
+    const web = args.web !== false || packageCheck !== void 0;
+    const report = runSecurityScan(resolvedPath, web, extra);
     const outputArg = typeof args.outputPath === "string" && args.outputPath.trim() ? args.outputPath.trim() : (0, import_node_path18.resolve)(resolvedPath, "cyberwarden-report.html");
     const outputFile = (0, import_node_path18.resolve)(outputArg);
     (0, import_node_fs13.mkdirSync)((0, import_node_path18.dirname)(outputFile), { recursive: true });
@@ -72885,6 +73557,8 @@ function callMcpTool(name, args, version2) {
       targetPath: report.targetPath,
       outputPath: outputFile,
       web,
+      // Only present when the call asked for the package check
+      ...packages ? { packages } : {},
       grade: report.score.grade,
       score: report.score.numericScore,
       totalFindings: report.summary.totalFindings
@@ -72941,6 +73615,16 @@ function handleMcpRequest(request, version2) {
     error: { code: -32601, message: `Method not found: ${method}` }
   };
 }
+async function handleMcpRequestAsync(request, version2, osvOptions = {}) {
+  const params = request.params ?? {};
+  const toolArgs = params.arguments && typeof params.arguments === "object" ? params.arguments : {};
+  const toolName2 = typeof params.name === "string" ? params.name : "";
+  const wantsPackages = request.id !== void 0 && request.method === "tools/call" && toolArgs.packages === true && ["scan_folder", "scan_web", "generate_dashboard"].includes(toolName2);
+  if (!wantsPackages) return handleMcpRequest(request, version2);
+  const rawPath = typeof toolArgs.path === "string" ? toolArgs.path.trim() : "";
+  const packageCheck = rawPath && (0, import_node_fs13.existsSync)((0, import_node_path18.resolve)(rawPath)) ? await checkPackagesInFolder((0, import_node_path18.resolve)(rawPath), osvOptions) : void 0;
+  return { jsonrpc: "2.0", id: request.id ?? null, result: callMcpTool(toolName2, toolArgs, version2, packageCheck) };
+}
 function startMcpServer(version2) {
   const rl = (0, import_node_readline.createInterface)({ input: process.stdin, crlfDelay: Infinity });
   rl.on("line", (rawLine) => {
@@ -72959,11 +73643,16 @@ function startMcpServer(version2) {
 `);
       return;
     }
-    const response = handleMcpRequest(parsed, version2);
-    if (response) {
-      process.stdout.write(`${JSON.stringify(response)}
+    void handleMcpRequestAsync(parsed, version2).then((response) => {
+      if (response) {
+        process.stdout.write(`${JSON.stringify(response)}
 `);
-    }
+      }
+    }).catch((error62) => {
+      const failure2 = { jsonrpc: "2.0", id: parsed.id ?? null, error: { code: -32603, message: error62 instanceof Error ? error62.message : "Internal error" } };
+      process.stdout.write(`${JSON.stringify(failure2)}
+`);
+    });
   });
 }
 
@@ -73623,19 +74312,9 @@ function resolveSettingsPath(targetPath) {
 }
 
 // src/index.ts
-var SEVERITY_ORDER_FOR_MERGE = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
-function withExtraFindings(result, extra) {
-  if (extra.length === 0) return result;
-  const findings = [...result.findings, ...extra].sort((a2, b2) => (SEVERITY_ORDER_FOR_MERGE[a2.severity] ?? 9) - (SEVERITY_ORDER_FOR_MERGE[b2.severity] ?? 9));
-  return { ...result, findings };
-}
 async function runPackageCheck(targetPath) {
-  const lockFiles = discoverWebAppFiles(targetPath).filter((file2) => file2.type === "web-manifest");
-  const check2 = await checkPackagesWithOsv(lockFiles);
-  if (check2.status === "nothing-to-check") process.stderr.write("  Package check: no lock files with exact versions found\n");
-  if (check2.status === "checked") process.stderr.write(`  Package check: ${check2.packagesChecked} package versions checked on OSV.dev, ${check2.vulnerablePackages} with known problems
-`);
-  if (check2.status === "offline") process.stderr.write(`  Package check skipped: ${check2.error ?? "OSV.dev could not be reached"}. The rest of the scan still ran.
+  const check2 = await checkPackagesInFolder(targetPath);
+  process.stderr.write(`  ${describePackageCheck(check2)}
 `);
   return check2.findings;
 }
@@ -73813,7 +74492,7 @@ function emptySupplyChainReport() {
     }
   };
 }
-program2.command("scan").description("Scan a Claude Code configuration directory for security issues").option("-p, --path <path>", "Path to scan (default: ~/.claude or current dir)").option("--web", "Also scan web-app code for common security bugs (CyberWarden)", false).option("--packages", "Also check lock files (Cargo.lock, requirements.txt, poetry.lock, uv.lock, Pipfile.lock, package-lock.json) against the free OSV.dev list of known vulnerable versions. Needs internet; turns on --web", false).option("-f, --format <format>", "Output format: terminal, json, markdown, html, dashboard, sarif, gate", "terminal").option("--client-name <name>", "Client name shown on branded handover dashboard reports").option("--agency-name <name>", "Agency or developer name shown on branded handover dashboard reports").option("-o, --output <path>", "Write the primary report output to a file").option("--fix", "Auto-apply safe fixes", false).option("--opus", "Enable Claude Opus multi-agent deep analysis", false).option("--provider <provider>", "LLM provider for --opus/--injection analysis: anthropic (default) or orcarouter", "anthropic").option("--stream", "Stream Opus analysis in real-time", false).option("--injection", "Run active prompt injection testing against the config", false).option("--sandbox", "Execute hooks in sandbox and observe behavior", false).option("--taint", "Run taint analysis (data flow tracking)", false).option("--deep", "Run ALL analysis (injection + sandbox + taint + opus)", false).option("--log <path>", "Write structured scan log to file").option("--log-format <format>", "Log format: ndjson (default) or json", "ndjson").option("--corpus", "Run scanner validation against built-in attack corpus", false).option("--corpus-gate", "Run built-in attack corpus and fail if scanner accuracy regresses", false).option("--baseline <path>", "Compare against a baseline file and report regressions").option("--save-baseline <path>", "Save current scan results as a baseline file").option("--gate", "Fail if new critical/high findings or score drops (use with --baseline)", false).option("--supply-chain", "Verify MCP npm packages against known-bad list and typosquatting", false).option("--supply-chain-online", "Also query npm registry for metadata (requires network)", false).option("--compliance <frameworks>", "Map findings to control IDs: soc2, pci, iso, all (comma-separated)").option(
+program2.command("scan").description("Scan a Claude Code configuration directory for security issues").option("-p, --path <path>", "Path to scan (default: ~/.claude or current dir)").option("--web", "Also scan web-app code for common security bugs (CyberWarden)", false).option("--packages", "Also check lock files (Cargo.lock, requirements.txt, poetry.lock, uv.lock, Pipfile.lock, Gemfile.lock, package-lock.json) against the free OSV.dev list of known vulnerable versions. Needs internet; turns on --web", false).option("-f, --format <format>", "Output format: terminal, json, markdown, html, dashboard, sarif, gate", "terminal").option("--client-name <name>", "Client name shown on branded handover dashboard reports").option("--agency-name <name>", "Agency or developer name shown on branded handover dashboard reports").option("-o, --output <path>", "Write the primary report output to a file").option("--fix", "Auto-apply safe fixes", false).option("--opus", "Enable Claude Opus multi-agent deep analysis", false).option("--provider <provider>", "LLM provider for --opus/--injection analysis: anthropic (default) or orcarouter", "anthropic").option("--stream", "Stream Opus analysis in real-time", false).option("--injection", "Run active prompt injection testing against the config", false).option("--sandbox", "Execute hooks in sandbox and observe behavior", false).option("--taint", "Run taint analysis (data flow tracking)", false).option("--deep", "Run ALL analysis (injection + sandbox + taint + opus)", false).option("--log <path>", "Write structured scan log to file").option("--log-format <format>", "Log format: ndjson (default) or json", "ndjson").option("--corpus", "Run scanner validation against built-in attack corpus", false).option("--corpus-gate", "Run built-in attack corpus and fail if scanner accuracy regresses", false).option("--baseline <path>", "Compare against a baseline file and report regressions").option("--save-baseline <path>", "Save current scan results as a baseline file").option("--gate", "Fail if new critical/high findings or score drops (use with --baseline)", false).option("--supply-chain", "Verify MCP npm packages against known-bad list and typosquatting", false).option("--supply-chain-online", "Also query npm registry for metadata (requires network)", false).option("--compliance <frameworks>", "Map findings to control IDs: soc2, pci, iso, all (comma-separated)").option(
   "--rule-pack <path>",
   "Load an external JSON rule pack and run it alongside built-in rules (repeatable)",
   (value, previous) => [...previous, value],

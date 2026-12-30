@@ -15,6 +15,10 @@ inputs:
     description: "Also scan website and web-app code for common security bugs (XSS, SQL injection, weak password hashing, missing webhook checks and more). Set to true to turn on"
     required: false
     default: "false"
+  web-more-languages:
+    description: "With web turned on, also check Python, Rust and Ruby code and package lists (Cargo, pip, Poetry, uv, Pipenv, Bundler). Off by default so existing workflows see no new findings. Set to true to turn on"
+    required: false
+    default: "false"
   min-severity:
     description: "Minimum severity to report: critical, high, medium, low, info"
     required: false

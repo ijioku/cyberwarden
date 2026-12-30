@@ -16,6 +16,8 @@ const BATCHES = {
     "tests/action-hardening.test.ts",
     "tests/action-promotion.test.ts",
     "tests/action-baseline.test.ts",
+    // The Action's opt-in for Python, Rust and Ruby checks (Dec 30)
+    "tests/action-web-languages.test.ts",
   ],
   "miniclaw-a": ["tests/miniclaw/index.test.ts", "tests/miniclaw/server.test.ts", "tests/miniclaw/integration.test.ts"],
   "miniclaw-b": ["tests/miniclaw/cli.test.ts", "tests/miniclaw/sandbox.test.ts"],

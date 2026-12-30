@@ -31,6 +31,9 @@ export interface ScanOptions {
   readonly extraRules?: ReadonlyArray<Rule>;
   // When true, also scan the project's web-app code with the webapp rules (--web)
   readonly web?: boolean;
+  // Which web code to read: "all" (JS/TS, HTML, Python, Rust, Ruby and package lists, the default)
+  // or "js" (only JS/TS, HTML, .env and .gitignore, as before Dec 2026; the GitHub Action's default)
+  readonly webLanguages?: "all" | "js";
 }
 
 // File types that only the --web scan produces
@@ -48,6 +51,9 @@ const WEB_FILE_TYPES = new Set([
   "web-ruby",
 ]);
 
+// Web file types added in Dec 2026; the GitHub Action leaves them out unless web-more-languages is true
+const NEWER_WEB_TYPES = new Set(["web-python", "web-rust", "web-ruby", "web-manifest"]);
+
 // Web file types that hold real code, where the hardcoded-secret rule also runs
 const WEB_CODE_TYPES = new Set(["web-code", "web-html", "web-python", "web-rust", "web-ruby"]);
 
@@ -61,7 +67,7 @@ const WEB_SHARED_RULE_IDS = new Set(["secrets-hardcoded"]);
 export function scan(targetPath: string, options: ScanOptions = {}): ScanResult {
   const configTarget = discoverConfigFiles(targetPath);
   // With --web, add the project's web-app files (skipping any path already found as AI config)
-  const target = options.web ? withWebFiles(configTarget) : configTarget;
+  const target = options.web ? withWebFiles(configTarget, options.webLanguages ?? "all") : configTarget;
   const rules = [...getBuiltinRules(), ...(options.extraRules ?? [])];
   const findings = sortBySeverity([
     ...runRules(target.files, rules, target.path),
@@ -91,11 +97,11 @@ export function withExtraFindings(result: ScanResult, extra: ReadonlyArray<Findi
 }
 
 // Add the web-app files to the list of files to scan, without duplicates
-function withWebFiles(target: ScanTarget): ScanTarget {
+function withWebFiles(target: ScanTarget, languages: "all" | "js"): ScanTarget {
   // Paths already discovered as AI agent config
   const seen = new Set(target.files.map((file) => file.path));
-  // Web files whose path hasn't been seen yet
-  const webFiles = discoverWebAppFiles(target.path).filter((file) => !seen.has(file.path));
+  // Web files whose path hasn't been seen yet (and, for "js", only the original file kinds)
+  const webFiles = discoverWebAppFiles(target.path).filter((file) => !seen.has(file.path) && (languages === "all" || !NEWER_WEB_TYPES.has(file.type)));
   // Return a new target with both lists combined
   return { ...target, files: [...target.files, ...webFiles] };
 }

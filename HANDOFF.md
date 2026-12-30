@@ -43,7 +43,7 @@ Checked against the files, tests and GitHub on 2026-12-23. The PR #4 sections be
   2. Check Ruby (`.rb`) as app code, plus `Gemfile` and `Gemfile.lock` packages.
   3. Keep the public GitHub Action's `web: "true"` scans exactly as before unless a new input opts in.
   - Status of each step: see the "Round 2 progress" line below.
-- **Round 2 progress:** step 1 done (MCP `packages` option). Step 2 done (11 Ruby rules, Gemfile and Gemfile.lock checks). Next: step 3, GitHub Action opt-in.
+- **Round 2 progress:** steps 1 to 3 done (MCP `packages` option; 11 Ruby rules with Gemfile and Gemfile.lock checks; the public Action keeps `web: "true"` as before, with a new `web-more-languages` input to opt in). Next: full tests, second review, logs.
 - **Not to do without Dozen's yes:** changing the MIT licence in `package.json` (his licence decision), and the "false-alarm scorer" idea (not approved).
 - **Other AI sessions:** a Claude Code session on Dozen's PC works on `feat/windows-desktop-app`. Don't push to that branch from here, and keep PR #4's changes on its own branch.
 
