@@ -1,6 +1,6 @@
 # Handoff: CyberWarden
 
-Checked against the files, tests and GitHub on 2026-12-23.
+Checked against the files, tests and GitHub on 2026-12-23. The PR #4 sections below were updated on 2026-12-30.
 
 **In short:** the scanner works and all its tests pass. The Windows app builds on Dozen's PC, but its newest version has not been tried by a person, and the GitHub workflow that should build and publish it is broken.
 
@@ -28,6 +28,43 @@ Checked against the files, tests and GitHub on 2026-12-23.
 - Write files as UTF-8 without BOM.
 - Some miniclaw tests write to `C:\tmp` and can fail inside a strict sandbox.
 
+## Open work: PR #4 (hardening round)
+
+- **Branch:** `harden-rust-python-scan`, made from `feat/windows-desktop-app` at `c344bc8`.
+- **PR:** [PR #4](https://github.com/ijioku/cyberwarden/pull/4), a draft into `feat/windows-desktop-app`. **Do not merge** until Dozen tests it on his Windows PC and says y.
+- **Done (round 1, 2026-12-29):**
+  - Python, Rust and package-list checks for `--web`: 23 new rules.
+  - `scan --packages` checks lock files against the free OSV.dev list.
+  - 163 new red, blue and purple team tests, plus a second review whose 12 fixes are in.
+  - `npm test` 2,712 passed, 0 failed (Linux cloud machine).
+  - Details: `docs/HARDENING-2026-12-29.md`, `docs/FAILURES-LOG.md`, `docs/SUCCESSES-LOG.md`.
+- **Round 2 (2026-12-30), in progress:**
+  1. Let the MCP tools run the package check.
+  2. Check Ruby (`.rb`) as app code, plus `Gemfile.lock` packages.
+  3. Keep the public GitHub Action's `web: "true"` scans exactly as before unless a new input opts in.
+  - Status of each step: see the "Round 2 progress" line below.
+- **Round 2 progress:** not started.
+- **Not to do without Dozen's yes:** changing the MIT licence in `package.json` (his licence decision), and the "false-alarm scorer" idea (not approved).
+- **Other AI sessions:** a Claude Code session on Dozen's PC works on `feat/windows-desktop-app`. Don't push to that branch from here, and keep PR #4's changes on its own branch.
+
+## Waits on Dozen's PC
+
+These steps can't be done from the cloud.
+
+1. **Test PR #4 and reply y or n.** Use a separate folder so the PC session's folder isn't touched:
+   ```powershell
+   git -C C:\dev\cyberwarden fetch origin harden-rust-python-scan
+   git -C C:\dev\cyberwarden worktree add C:\dev\cyberwarden-harden harden-rust-python-scan
+   cd C:\dev\cyberwarden-harden
+   npm ci --ignore-scripts
+   npm test
+   node C:\dev\cyberwarden-harden\dist\cli.cjs scan --path C:\dev\cyberwarden-harden\desktop\src-tauri --web --packages
+   ```
+   If the worktree already exists, update it instead: `git -C C:\dev\cyberwarden-harden pull`.
+2. **Live OSV.dev check.** The last command above should print "Package check: … package versions checked on OSV.dev". The cloud machine is not allowed to reach OSV.dev, so this has only been tested with a fake server.
+3. **Startup restart test.** Install the 22 December build, disable Riot Client in the app, restart the PC, and confirm it stays off (`NEXT-STEPS.md`, "Waits on Dozen" step 1).
+4. **Signing key secret, npm and licence decisions:** `NEXT-STEPS.md`, "Waits on Dozen" steps 2 to 4.
+
 ## Start here
 
-Read `AGENTS.md` for rules and commands, then do the first task in `NEXT-STEPS.md`.
+Read `AGENTS.md` for rules and commands, then `docs/FAILURES-LOG.md` and `docs/SUCCESSES-LOG.md`. For PR #4, carry on from "Round 2 progress" above. For the Windows app, do the first task in `NEXT-STEPS.md`.
