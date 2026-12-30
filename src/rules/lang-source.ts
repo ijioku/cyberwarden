@@ -280,6 +280,150 @@ function matchingBrace(code: string, open: number): number {
   return -1;
 }
 
+/**
+ * Ruby source with comments turned into spaces: "#" line comments and
+ * =begin ... =end blocks. Strings ('...', "...", backticks), %-literals like
+ * %q(...) and %w[...], and heredoc bodies (<<~SQL ... SQL) are kept as they
+ * are, so a "#" or "#{...}" inside them isn't mistaken for a comment.
+ */
+export function maskRuby(content: string): string {
+  // The output, built piece by piece
+  let out = "";
+  // Where we are in the text
+  let i = 0;
+  // Heredoc end words waiting for the current line to finish (e.g. "SQL" from <<~SQL)
+  const pendingHeredocs: string[] = [];
+  // Matching closers for %-literal brackets
+  const closers: Record<string, string> = { "(": ")", "[": "]", "{": "}", "<": ">" };
+  // Walk through every character
+  while (i < content.length) {
+    // The character we're looking at
+    const ch = content[i];
+    // End of a line: copy any heredoc bodies that start on the next line exactly as they are
+    if (ch === "\n" && pendingHeredocs.length > 0) {
+      // Keep the line break
+      out += ch;
+      // Start of the heredoc body
+      let j = i + 1;
+      // Each heredoc opened on this line, in order
+      for (const word of pendingHeredocs.splice(0)) {
+        // Read body lines until a line that is just the end word
+        while (j < content.length) {
+          // End of this body line
+          const end = content.indexOf("\n", j);
+          // The line's text
+          const line = content.substring(j, end === -1 ? content.length : end);
+          // Move past it (including its line break)
+          j = end === -1 ? content.length : end + 1;
+          // The end word closes the heredoc
+          if (line.trim() === word) break;
+        }
+      }
+      // Copy the bodies unchanged
+      out += content.substring(i + 1, j);
+      // Continue after them
+      i = j;
+      continue;
+    }
+    // =begin at the start of a line opens a block comment that runs to =end
+    if (ch === "=" && (i === 0 || content[i - 1] === "\n") && content.startsWith("=begin", i)) {
+      // Find =end at the start of a later line
+      const endMatch = /\n=end\b[^\n]*/.exec(content.substring(i));
+      // Where the block stops (the end of the file if =end is missing)
+      const stop = endMatch ? i + endMatch.index + endMatch[0].length : content.length;
+      // Hide it
+      out += blank(content.substring(i, stop));
+      // Continue after it
+      i = stop;
+      continue;
+    }
+    // "#" outside a string starts a comment to the end of the line
+    if (ch === "#") {
+      // Find the end of the line
+      const end = content.indexOf("\n", i);
+      // Stop at the line break or the end of the file
+      const stop = end === -1 ? content.length : end;
+      // Hide the comment
+      out += blank(content.substring(i, stop));
+      // Carry on after it
+      i = stop;
+      continue;
+    }
+    // A heredoc start like <<~SQL, <<-EOS or <<'TEXT' (not the << shift operator on numbers)
+    const heredoc = ch === "<" ? /^<<[~-]?(["'`]?)([A-Za-z_]\w*)\1/.exec(content.substring(i, i + 80)) : null;
+    // Remember its end word; its body starts on the next line
+    if (heredoc) {
+      // Queue the end word
+      pendingHeredocs.push(heredoc[2]);
+      // Copy the start token
+      out += heredoc[0];
+      // Continue after it
+      i += heredoc[0].length;
+      continue;
+    }
+    // %q(...), %Q[...], %w{...}, %x(...), %i<...> and plain %(...) literals
+    const percent = ch === "%" ? /^%[qQwWiIxs]?([([{<|!/])/.exec(content.substring(i, i + 3)) : null;
+    // Only when the % isn't the modulo operator after a value (letters, digits, ) or ])
+    if (percent && !/[\w)\]]\s*$/.test(content.substring(Math.max(0, i - 3), i))) {
+      // The opening bracket
+      const open = percent[1];
+      // Its closer (the same character for | ! /)
+      const close = closers[open] ?? open;
+      // How deep inside nested brackets we are
+      let depth = 1;
+      // Start after the opening bracket
+      let j = i + percent[0].length;
+      // Scan to the matching closer
+      while (j < content.length && depth > 0) {
+        // Skip escaped characters
+        if (content[j] === "\\") { j += 2; continue; }
+        // Nested opening bracket (only for real brackets)
+        if (content[j] === open && close !== open) depth++;
+        // A closer
+        else if (content[j] === close) depth--;
+        // Next character
+        j++;
+      }
+      // Keep the literal, the rules read it
+      out += content.substring(i, j);
+      // Continue after it
+      i = j;
+      continue;
+    }
+    // Strings: '...', "..." and `...` with backslash escapes
+    if (ch === "'" || ch === '"' || ch === "`") {
+      // Start after the opening quote
+      let j = i + 1;
+      // Inside "..." and `...`, #{ ... } can hold more quotes, so track its depth
+      let interp = 0;
+      // Scan to the closing quote
+      while (j < content.length) {
+        // Skip escaped characters
+        if (content[j] === "\\") { j += 2; continue; }
+        // #{ opens an interpolation in double-quoted strings and backticks
+        if (ch !== "'" && content[j] === "#" && content[j + 1] === "{") { interp++; j += 2; continue; }
+        // } closes it
+        if (interp > 0 && content[j] === "}") { interp--; j++; continue; }
+        // The closing quote (outside any interpolation)
+        if (interp === 0 && content[j] === ch) { j++; break; }
+        // Next character
+        j++;
+      }
+      // Keep the string
+      out += content.substring(i, j);
+      // Continue after it
+      i = j;
+      continue;
+    }
+    // Any other character is copied as it is
+    out += ch;
+    // Next character
+    i++;
+  }
+  // Hand back the masked text
+  return out;
+}
+
 // ─── Reading code ───────────────────────────────────────────
 
 /**

@@ -40,7 +40,7 @@ function add(out: Finding[], file: ConfigFile, index: number, severity: Severity
 const packageSourceRule: Rule = {
   id: "webapp-deps-package-source",
   name: "Packages: risky package sources",
-  description: "Finds --extra-index-url (dependency confusion), plain-http package indexes, --trusted-host, and Cargo registries over plain http.",
+  description: "Finds --extra-index-url (dependency confusion), plain-http package indexes, --trusted-host, Cargo registries and Gemfile sources over plain http, and Gemfiles with more than one global source.",
   severity: "high",
   category: "webapp",
   check(file: ConfigFile): ReadonlyArray<Finding> {
@@ -69,6 +69,25 @@ const packageSourceRule: Rule = {
           "Use an https:// index with a valid certificate", "--index-url http://pypi.internal/simple", "--index-url https://pypi.internal/simple", "webapp-deps-package-source");
       }
     }
+    // Gemfile: gems fetched over plain http
+    if (name === "gemfile") {
+      // Each source "http://..." line
+      for (const match of findAll(file.content, /^[ \t]*source\s*\(?\s*["']http:\/\/[^\n]*/gm)) {
+        // Add the finding
+        add(out, file, match.index ?? 0, "high", "Gems are downloaded without HTTPS protection",
+          "Gems fetched over plain http can be swapped for malware by anyone on the network.",
+          "Use https://rubygems.org", "source \"http://rubygems.org\"", "source \"https://rubygems.org\"", "webapp-deps-package-source");
+      }
+      // More than one top-level source lets a public gem replace a private one (dependency confusion)
+      const sources = findAll(file.content, /^source\s*\(?\s*["'][^"']+["']\s*\)?\s*$/gm);
+      // Two or more global sources
+      if (sources.length > 1) {
+        // Add the finding on the second one
+        add(out, file, sources[1].index ?? 0, "high", "More than one gem source is used for all gems (dependency confusion risk)",
+          "With two global sources, Bundler can pick a public gem that has the same name as your private one, so anyone could upload a fake version.",
+          "Keep one global source and put private gems in a source \"...\" do ... end block", "source \"https://rubygems.org\"\nsource \"https://gems.mycompany.com\"", "source \"https://rubygems.org\"\nsource \"https://gems.mycompany.com\" do\n  gem \"private-gem\"\nend", "webapp-deps-package-source");
+      }
+    }
     // Cargo.toml registries over plain http
     if (name === "cargo.toml") {
       // Each http:// registry or index
@@ -88,7 +107,7 @@ const packageSourceRule: Rule = {
 const unpinnedRule: Rule = {
   id: "webapp-deps-unpinned",
   name: "Packages: sources that can change under you",
-  description: "Finds git packages without a fixed commit and version = \"*\" wildcards in Cargo.toml and requirement files.",
+  description: "Finds git packages without a fixed commit (Cargo.toml, requirement files, Gemfile) and version = \"*\" wildcards in Cargo.toml.",
   severity: "medium",
   category: "webapp",
   check(file: ConfigFile): ReadonlyArray<Finding> {
@@ -115,6 +134,18 @@ const unpinnedRule: Rule = {
         add(out, file, match.index ?? 0, "medium", "A crate accepts any version (\"*\")",
           "Any future version, including one with breaking or malicious changes, will be used the next time someone builds without a lock file.",
           "Give a real version range like \"1.4\"", "serde = \"*\"", "serde = \"1.0\"", "webapp-deps-unpinned");
+      }
+    }
+    // Gemfile: gem "x", git: "..." without ref: (branch and tag can move)
+    if (name === "gemfile") {
+      // Each gem line with a git or github source
+      for (const match of findAll(file.content, /^[ \t]*gem\s+["'][^"']+["'][^\n]*\b(?:git|github):[^\n]*/gm)) {
+        // A fixed commit makes it safe
+        if (/\bref:/.test(match[0])) continue;
+        // Add the finding
+        add(out, file, match.index ?? 0, "medium", "A gem comes from git without a fixed commit",
+          "A branch or tag can be moved to new code at any time, so the next bundle install may pull in changes nobody reviewed.",
+          "Pin the exact commit with ref: \"<commit hash>\"", "gem \"foo\", git: \"https://github.com/x/foo\"", "gem \"foo\", git: \"https://github.com/x/foo\", ref: \"3f2a9c1\"", "webapp-deps-unpinned");
       }
     }
     // pip requirement files

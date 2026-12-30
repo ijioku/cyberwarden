@@ -44,10 +44,12 @@ const WEB_FILE_TYPES = new Set([
   "web-python",
   "web-rust",
   "web-manifest",
+  // Ruby files (CyberWarden round 2, Dec 30)
+  "web-ruby",
 ]);
 
 // Web file types that hold real code, where the hardcoded-secret rule also runs
-const WEB_CODE_TYPES = new Set(["web-code", "web-html", "web-python", "web-rust"]);
+const WEB_CODE_TYPES = new Set(["web-code", "web-html", "web-python", "web-rust", "web-ruby"]);
 
 // The one original rule that is also useful on web code: hardcoded API keys and passwords
 const WEB_SHARED_RULE_IDS = new Set(["secrets-hardcoded"]);

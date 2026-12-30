@@ -51,6 +51,10 @@ beforeAll(() => {
   put("myenv/pyvenv.cfg", "home = /usr/bin\n");
   put("myenv/lib/python3.12/site-packages/pkg/mod.py", "eval(x)\n");
   put("lib/site-packages/other.py", "eval(x)\n");
+  // Ruby app code, a Ruby test file and a Gemfile.lock
+  put("app/models/user.rb", "class User\n  def self.find_it(id) = find_by_sql(\"SELECT * FROM users WHERE id = #{id}\")\nend\n");
+  put("lib/user_spec.rb", "eval(x)\n");
+  put("Gemfile.lock", "GEM\n  remote: https://rubygems.org/\n  specs:\n    rails (7.0.4)\n");
   // An ordinary text file that isn't a requirements file
   put("notes.txt", "eval(x)\n");
 });
@@ -76,9 +80,11 @@ describe("web discovery for Python, Rust and package lists", () => {
       "Cargo.lock": "web-manifest",
       "requirements.txt": "web-manifest",
       "requirements/dev.txt": "web-manifest",
+      "app/models/user.rb": "web-ruby",
+      "Gemfile.lock": "web-manifest",
     });
     // Nothing that should be skipped
-    for (const skipped of ["test_app.py", "tests/test_more.py", "conftest.py", "target/debug/build/gen.rs", "myenv/lib/python3.12/site-packages/pkg/mod.py", "lib/site-packages/other.py", "notes.txt"]) {
+    for (const skipped of ["test_app.py", "tests/test_more.py", "conftest.py", "target/debug/build/gen.rs", "myenv/lib/python3.12/site-packages/pkg/mod.py", "lib/site-packages/other.py", "notes.txt", "lib/user_spec.rb"]) {
       // Not in the list
       expect(found[skipped]).toBeUndefined();
     }
@@ -94,6 +100,8 @@ describe("web discovery for Python, Rust and package lists", () => {
     expect(ids.some((id) => id.startsWith("webapp-rs-unwrap-untrusted-src/main.rs"))).toBe(true);
     expect(ids.some((id) => id.startsWith("webapp-deps-unpinned-Cargo.toml"))).toBe(true);
     expect(ids.some((id) => id.startsWith("webapp-deps-package-source-requirements.txt"))).toBe(true);
+    // Ruby code is checked too
+    expect(ids.some((id) => id.startsWith("webapp-rb-sql-injection-app/models/user.rb"))).toBe(true);
     // The fake AWS key in the Python file is caught by the shared secret rule
     expect(result.findings.some((f) => f.file === "settings_keys.py" && f.category === "secrets")).toBe(true);
     // The web scan flag is set so the Web App score bar shows
@@ -104,6 +112,6 @@ describe("web discovery for Python, Rust and package lists", () => {
     // Run without --web
     const result = scan(root);
     // No Python or Rust findings
-    expect(result.findings.some((f) => /^webapp-(?:py|rs|deps)-/.test(f.id))).toBe(false);
+    expect(result.findings.some((f) => /^webapp-(?:py|rs|rb|deps)-/.test(f.id))).toBe(false);
   });
 });

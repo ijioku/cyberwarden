@@ -1,4 +1,4 @@
-// CyberWarden addition: finds the web-app files (JS/TS, Python, Rust, HTML, package lists, .env, .gitignore)
+// CyberWarden addition: finds the web-app files (JS/TS, Python, Rust, Ruby, HTML, package lists, .env, .gitignore)
 // that the --web scan checks. The original discovery.ts only looks at AI agent config.
 
 // Node tools for reading folders and files
@@ -64,6 +64,8 @@ const MANIFEST_NAMES = new Set([
   "uv.lock",
   "pipfile",
   "pipfile.lock",
+  "gemfile",
+  "gemfile.lock",
   "package-lock.json",
 ]);
 
@@ -187,6 +189,10 @@ function classifyWebFile(fileName: string, relativePath = fileName): ConfigFileT
   if (PYTHON_EXTENSIONS.has(ext)) return "web-python";
   // Rust source (its tests live in tests/ folders, which are skipped, or in #[cfg(test)] blocks, which the rules ignore)
   if (ext === ".rs") return "web-rust";
+  // Ruby test files (user_spec.rb, user_test.rb) hold deliberately unsafe samples
+  if (/_(?:spec|test)\.rb$/.test(name)) return null;
+  // Ruby source (spec/ and test/ folders are already skipped)
+  if (ext === ".rb") return "web-ruby";
   // HTML pages
   if (ext === ".html" || ext === ".htm") return "web-html";
   // Anything else is not checked

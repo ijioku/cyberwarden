@@ -4,7 +4,7 @@
 // OSV.dev, Google's free public list of known security problems in open-source
 // packages (no account or key needed). It covers Rust (Cargo.lock), Python
 // (requirements*.txt pins, poetry.lock, uv.lock, Pipfile.lock, pyproject.toml
-// pins) and npm (package-lock.json).
+// pins), Ruby (Gemfile.lock) and npm (package-lock.json).
 //
 // It only runs with `scan --packages`. It sends package names and versions,
 // nothing else. If the internet is off or OSV doesn't answer, the scan still
@@ -22,7 +22,7 @@ import { discoverWebAppFiles } from "../scanner/web-discovery.js";
 // ─── Types ──────────────────────────────────────────────────
 
 // The package ecosystems OSV knows, as OSV spells them
-export type OsvEcosystem = "crates.io" | "PyPI" | "npm";
+export type OsvEcosystem = "crates.io" | "PyPI" | "npm" | "RubyGems";
 
 // One exact package version found in a lock file
 export interface LockedPackage {
@@ -245,6 +245,31 @@ function fromPyproject(file: ConfigFile): ReadonlyArray<LockedPackage> {
     .map((req) => ({ ecosystem: "PyPI" as const, name: req.name, version: req.version, file: file.path }));
 }
 
+// Gemfile.lock: gems listed under the GEM section's "specs:" (GIT and PATH gems aren't on rubygems.org)
+function fromGemfileLock(file: ConfigFile): ReadonlyArray<LockedPackage> {
+  // The gems we find
+  const out: LockedPackage[] = [];
+  // Which section we're in (GEM, GIT, PATH, PLATFORMS, ...)
+  let section = "";
+  // Read line by line
+  for (const line of file.content.split(/\r?\n/)) {
+    // A section name starts at the left edge in capitals
+    if (/^[A-Z][A-Z ]*$/.test(line)) { section = line.trim(); continue; }
+    // Only the GEM section's gems come from a gem server
+    if (section !== "GEM") continue;
+    // A gem line has exactly 4 spaces, its name, and (version) or (version-platform)
+    const match = /^ {4}([A-Za-z0-9][\w.-]*) \(([^)\s]+)\)$/.exec(line);
+    // Not a gem line (remote:, specs:, or a 6-space dependency line)
+    if (!match) continue;
+    // Drop a platform ending like -x86_64-linux or -java (OSV knows the plain version)
+    const version = match[2].replace(/-(?:x86|x64|arm|aarch|universal|java|mingw|mswin|darwin|linux|musl)[\w.-]*$/i, "");
+    // Keep it
+    out.push({ ecosystem: "RubyGems", name: match[1], version, file: file.path });
+  }
+  // Hand back the list
+  return out;
+}
+
 // package-lock.json (v1, v2 and v3): every installed npm package
 function fromPackageLock(file: ConfigFile): ReadonlyArray<LockedPackage> {
   // Parse the file
@@ -304,6 +329,7 @@ export function extractLockedPackages(files: ReadonlyArray<ConfigFile>): Readonl
     else if (name === "pipfile.lock") all.push(...fromPipfileLock(file));
     else if (name === "pyproject.toml") all.push(...fromPyproject(file));
     else if (name === "package-lock.json") all.push(...fromPackageLock(file));
+    else if (name === "gemfile.lock") all.push(...fromGemfileLock(file));
     else if (isRequirementsFile(file.path)) all.push(...fromRequirements(file));
   }
   // Keys we've already kept

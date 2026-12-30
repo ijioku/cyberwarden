@@ -304,7 +304,7 @@ program
   // CyberWarden: opt-in web-app checks (SQL injection, XSS, CORS, cookies, webhooks, AI chat and more)
   .option("--web", "Also scan web-app code for common security bugs (CyberWarden)", false)
   // CyberWarden: opt-in check of lock-file package versions against the free OSV.dev list (needs internet)
-  .option("--packages", "Also check lock files (Cargo.lock, requirements.txt, poetry.lock, uv.lock, Pipfile.lock, package-lock.json) against the free OSV.dev list of known vulnerable versions. Needs internet; turns on --web", false)
+  .option("--packages", "Also check lock files (Cargo.lock, requirements.txt, poetry.lock, uv.lock, Pipfile.lock, Gemfile.lock, package-lock.json) against the free OSV.dev list of known vulnerable versions. Needs internet; turns on --web", false)
   .option("-f, --format <format>", "Output format: terminal, json, markdown, html, dashboard, sarif, gate", "terminal")
   // Optional white-label client & agency branding for handover dashboards.
   .option("--client-name <name>", "Client name shown on branded handover dashboard reports")
