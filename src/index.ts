@@ -4,13 +4,9 @@ import { Command } from "commander";
 import { resolve } from "node:path";
 import { dirname, join } from "node:path";
 import { existsSync, writeFileSync, appendFileSync, mkdirSync } from "node:fs";
-import { scan } from "./scanner/index.js";
-// Types for a finished scan, used when adding the package check's findings
-import type { ScanResult } from "./scanner/index.js";
-// Finds lock files for the --packages check
-import { discoverWebAppFiles } from "./scanner/web-discovery.js";
-// Checks locked package versions against the free OSV.dev list
-import { checkPackagesWithOsv } from "./supply-chain/osv.js";
+import { scan, withExtraFindings } from "./scanner/index.js";
+// Checks locked package versions against the free OSV.dev list, and words the result
+import { checkPackagesInFolder, describePackageCheck } from "./supply-chain/osv.js";
 import { loadRulePacks } from "./rules/external.js";
 import { calculateScore } from "./reporter/score.js";
 import { renderTerminalReport } from "./reporter/terminal.js";
@@ -53,31 +49,12 @@ import type {
 } from "./types.js";
 import type { PolicyEvaluation } from "./policy/index.js";
 
-// The order of severities, worst first, for sorting merged findings
-const SEVERITY_ORDER_FOR_MERGE: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
-
-// Add extra findings (from the package check) to a scan result, keeping worst-first order
-function withExtraFindings(result: ScanResult, extra: ReadonlyArray<Finding>): ScanResult {
-  // Nothing to add: keep the result as it is
-  if (extra.length === 0) return result;
-  // Join both lists and sort worst first (sort is stable, so equal levels keep their order)
-  const findings = [...result.findings, ...extra].sort((a, b) => (SEVERITY_ORDER_FOR_MERGE[a.severity] ?? 9) - (SEVERITY_ORDER_FOR_MERGE[b.severity] ?? 9));
-  // Return a new result with the joined list
-  return { ...result, findings };
-}
-
 // Run the --packages check: find lock files, ask OSV.dev, print a one-line status
 async function runPackageCheck(targetPath: string): Promise<ReadonlyArray<Finding>> {
-  // Only package lists and lock files are needed
-  const lockFiles = discoverWebAppFiles(targetPath).filter((file) => file.type === "web-manifest");
-  // Ask OSV.dev about every exact version
-  const check = await checkPackagesWithOsv(lockFiles);
+  // Find lock files and ask OSV.dev about every exact version
+  const check = await checkPackagesInFolder(targetPath);
   // Tell the user what happened (on stderr, so JSON/SARIF output on stdout stays clean)
-  if (check.status === "nothing-to-check") process.stderr.write("  Package check: no lock files with exact versions found\n");
-  // OSV answered
-  if (check.status === "checked") process.stderr.write(`  Package check: ${check.packagesChecked} package versions checked on OSV.dev, ${check.vulnerablePackages} with known problems\n`);
-  // OSV couldn't be reached
-  if (check.status === "offline") process.stderr.write(`  Package check skipped: ${check.error ?? "OSV.dev could not be reached"}. The rest of the scan still ran.\n`);
+  process.stderr.write(`  ${describePackageCheck(check)}\n`);
   // Hand back the findings
   return check.findings;
 }

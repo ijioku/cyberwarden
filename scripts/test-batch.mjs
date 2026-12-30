@@ -43,6 +43,9 @@ const BATCHES = {
     "tests/policy/*.test.ts",
     // Purple-team round tests (these were not in any batch before, so npm test skipped them)
     "tests/purple-team/*.test.ts",
+    // MCP server and gate tests (also missing from every batch until Dec 30)
+    "tests/mcp/*.test.ts",
+    "tests/gate/*.test.ts",
     "tests/sponsor-surface.test.ts",
   ],
 };

@@ -2,10 +2,12 @@
 import { createInterface } from "node:readline";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { scan } from "../scanner/index.js";
+import { scan, withExtraFindings } from "../scanner/index.js";
+// The free OSV.dev package check, used when a tool call sets packages: true
+import { checkPackagesInFolder, describePackageCheck, type OsvCheckOptions, type OsvCheckResult } from "../supply-chain/osv.js";
 import { calculateScore } from "../reporter/score.js";
 import { renderDashboard } from "../reporter/dashboard.js";
-import type { SecurityReport, Severity } from "../types.js";
+import type { Finding, SecurityReport, Severity } from "../types.js";
 
 // Supported severity ordering from highest to lowest.
 const SEVERITY_ORDER: readonly Severity[] = ["critical", "high", "medium", "low", "info"];
@@ -40,6 +42,8 @@ export const MCP_TOOLS = [
       properties: {
         path: { type: "string", description: "Absolute or relative path to the folder to scan" },
         web: { type: "boolean", description: "Also scan website and web-app code (default: false)" },
+        // Opt-in OSV.dev check of exact package versions in lock files (needs internet; turns on web)
+        packages: { type: "boolean", description: "Also check lock files (Cargo.lock, requirements.txt, poetry.lock, uv.lock, Pipfile.lock, Gemfile.lock, package-lock.json) against the free OSV.dev list of known vulnerable versions. Needs internet; turns on web (default: false)" },
         minSeverity: {
           type: "string",
           enum: ["critical", "high", "medium", "low", "info"],
@@ -57,6 +61,8 @@ export const MCP_TOOLS = [
       type: "object",
       properties: {
         path: { type: "string", description: "Absolute or relative path to the project folder" },
+        // Opt-in OSV.dev check of exact package versions in lock files (needs internet; turns on web)
+        packages: { type: "boolean", description: "Also check lock files (Cargo.lock, requirements.txt, poetry.lock, uv.lock, Pipfile.lock, Gemfile.lock, package-lock.json) against the free OSV.dev list of known vulnerable versions. Needs internet; turns on web (default: false)" },
         minSeverity: {
           type: "string",
           enum: ["critical", "high", "medium", "low", "info"],
@@ -79,6 +85,8 @@ export const MCP_TOOLS = [
           description: "Where to save the HTML file (default: cyberwarden-report.html inside the target folder)",
         },
         web: { type: "boolean", description: "Also scan website and web-app code (default: true)" },
+        // Opt-in OSV.dev check of exact package versions in lock files (needs internet; turns on web)
+        packages: { type: "boolean", description: "Also check lock files (Cargo.lock, requirements.txt, poetry.lock, uv.lock, Pipfile.lock, Gemfile.lock, package-lock.json) against the free OSV.dev list of known vulnerable versions. Needs internet; turns on web (default: false)" },
       },
       required: ["path"],
     },
@@ -86,9 +94,9 @@ export const MCP_TOOLS = [
 ] as const;
 
 // Build a SecurityReport object from a scan target path.
-function runSecurityScan(targetPath: string, web: boolean): SecurityReport {
-  // Run the core CyberWarden scanner and score it into a full SecurityReport.
-  return calculateScore(scan(targetPath, { web }));
+function runSecurityScan(targetPath: string, web: boolean, extra: ReadonlyArray<Finding> = []): SecurityReport {
+  // Run the core CyberWarden scanner, add any package-check findings, and score it into a full SecurityReport.
+  return calculateScore(withExtraFindings(scan(targetPath, { web }), extra));
 }
 
 // Filter findings so only items at or above minSeverity are returned.
@@ -109,8 +117,16 @@ function filterFindingsBySeverity(
 function callMcpTool(
   name: string,
   args: Record<string, unknown>,
-  version: string
+  version: string,
+  // Result of the OSV.dev package check, when the call asked for one (packages: true)
+  packageCheck?: OsvCheckResult
 ): { content: Array<{ type: "text"; text: string }>; isError?: boolean } {
+  // Findings from the package check (none when it wasn't asked for)
+  const extra = packageCheck?.findings ?? [];
+  // A short summary of the package check for the tool's answer
+  const packages = packageCheck
+    ? { status: packageCheck.status, checked: packageCheck.packagesChecked, vulnerable: packageCheck.vulnerablePackages, message: describePackageCheck(packageCheck) }
+    : undefined;
   // Validate that a folder path was supplied.
   const rawPath = typeof args.path === "string" ? args.path.trim() : "";
   if (!rawPath) {
@@ -131,13 +147,16 @@ function callMcpTool(
 
   // Handle scan_folder and scan_web tool calls.
   if (name === "scan_folder" || name === "scan_web") {
-    const web = name === "scan_web" ? true : args.web === true;
+    // scan_web always checks web code; scan_folder does when web or packages is set
+    const web = name === "scan_web" ? true : args.web === true || packageCheck !== undefined;
     const minSeverity = typeof args.minSeverity === "string" ? args.minSeverity : "low";
-    const report = runSecurityScan(resolvedPath, web);
+    const report = runSecurityScan(resolvedPath, web, extra);
     const filtered = filterFindingsBySeverity(report.findings, minSeverity);
     const payload = {
       targetPath: report.targetPath,
       web,
+      // Only present when the call asked for the package check
+      ...(packages ? { packages } : {}),
       grade: report.score.grade,
       score: report.score.numericScore,
       summary: report.summary,
@@ -160,8 +179,9 @@ function callMcpTool(
 
   // Handle generate_dashboard tool call.
   if (name === "generate_dashboard") {
-    const web = args.web !== false;
-    const report = runSecurityScan(resolvedPath, web);
+    // The dashboard checks web code unless told not to, and always when packages is set
+    const web = args.web !== false || packageCheck !== undefined;
+    const report = runSecurityScan(resolvedPath, web, extra);
     const outputArg =
       typeof args.outputPath === "string" && args.outputPath.trim()
         ? args.outputPath.trim()
@@ -174,6 +194,8 @@ function callMcpTool(
       targetPath: report.targetPath,
       outputPath: outputFile,
       web,
+      // Only present when the call asked for the package check
+      ...(packages ? { packages } : {}),
       grade: report.score.grade,
       score: report.score.numericScore,
       totalFindings: report.summary.totalFindings,
@@ -253,6 +275,35 @@ export function handleMcpRequest(
   };
 }
 
+/**
+ * Same as handleMcpRequest, but also runs the OSV.dev package check when a
+ * scan tool is called with packages: true. The check needs the network, so
+ * it is async; every other request is answered exactly as before.
+ */
+export async function handleMcpRequestAsync(
+  request: JsonRpcRequest,
+  version: string,
+  // Settings for the package check (tests pass a fake fetch here)
+  osvOptions: OsvCheckOptions = {}
+): Promise<JsonRpcResponse | null> {
+  // The tool call's details, if this is one
+  const params = request.params ?? {};
+  // The tool's arguments, if any
+  const toolArgs = params.arguments && typeof params.arguments === "object" ? (params.arguments as Record<string, unknown>) : {};
+  // The tool's name
+  const toolName = typeof params.name === "string" ? params.name : "";
+  // Is this a scan tool call that asks for the package check?
+  const wantsPackages = request.id !== undefined && request.method === "tools/call" && toolArgs.packages === true && ["scan_folder", "scan_web", "generate_dashboard"].includes(toolName);
+  // Everything else: answer the normal way
+  if (!wantsPackages) return handleMcpRequest(request, version);
+  // The folder to scan (checked again inside callMcpTool)
+  const rawPath = typeof toolArgs.path === "string" ? toolArgs.path.trim() : "";
+  // Only run the network check for a folder that exists (callMcpTool reports the error otherwise)
+  const packageCheck = rawPath && existsSync(resolve(rawPath)) ? await checkPackagesInFolder(resolve(rawPath), osvOptions) : undefined;
+  // Answer with the scan plus the package check's results
+  return { jsonrpc: "2.0", id: request.id ?? null, result: callMcpTool(toolName, toolArgs, version, packageCheck) };
+}
+
 // Start the stdio loop reading newline-delimited JSON-RPC messages from stdin.
 export function startMcpServer(version: string): void {
   // Read stdin line by line without buffering extra prompts.
@@ -275,9 +326,16 @@ export function startMcpServer(version: string): void {
       return;
     }
 
-    const response = handleMcpRequest(parsed, version);
-    if (response) {
-      process.stdout.write(`${JSON.stringify(response)}\n`);
-    }
+    // Answer (the package check may take a few seconds, so this is async; each answer carries its id)
+    void handleMcpRequestAsync(parsed, version).then((response) => {
+      // Notifications get no answer
+      if (response) {
+        process.stdout.write(`${JSON.stringify(response)}\n`);
+      }
+    }).catch((error: unknown) => {
+      // Never crash the server: report the problem for this one request
+      const failure: JsonRpcResponse = { jsonrpc: "2.0", id: parsed.id ?? null, error: { code: -32603, message: error instanceof Error ? error.message : "Internal error" } };
+      process.stdout.write(`${JSON.stringify(failure)}\n`);
+    });
   });
 }

@@ -43,7 +43,7 @@ Checked against the files, tests and GitHub on 2026-12-23. The PR #4 sections be
   2. Check Ruby (`.rb`) as app code, plus `Gemfile.lock` packages.
   3. Keep the public GitHub Action's `web: "true"` scans exactly as before unless a new input opts in.
   - Status of each step: see the "Round 2 progress" line below.
-- **Round 2 progress:** not started.
+- **Round 2 progress:** step 1 done (MCP `packages` option, commit after this line). Next: step 2, Ruby.
 - **Not to do without Dozen's yes:** changing the MIT licence in `package.json` (his licence decision), and the "false-alarm scorer" idea (not approved).
 - **Other AI sessions:** a Claude Code session on Dozen's PC works on `feat/windows-desktop-app`. Don't push to that branch from here, and keep PR #4's changes on its own branch.
 

@@ -16,6 +16,8 @@ import { parse as parseToml } from "smol-toml";
 import type { ConfigFile, Finding, Severity } from "../types.js";
 // Tells pip requirement files apart from other .txt files
 import { isRequirementsFile } from "../rules/dependencies.js";
+// Finds the lock files in a project folder
+import { discoverWebAppFiles } from "../scanner/web-discovery.js";
 
 // ─── Types ──────────────────────────────────────────────────
 
@@ -604,4 +606,25 @@ export async function checkPackagesWithOsv(files: ReadonlyArray<ConfigFile>, opt
   });
   // Hand back the result
   return { status: "checked", packagesChecked: packages.length, vulnerablePackages: findings.length, findings };
+}
+
+/**
+ * Find every lock file in a project folder and check it on OSV.dev.
+ * Used by `scan --packages` and by the MCP tools' packages option.
+ */
+export async function checkPackagesInFolder(targetPath: string, options: OsvCheckOptions = {}): Promise<OsvCheckResult> {
+  // Only package lists and lock files are needed
+  const lockFiles = discoverWebAppFiles(targetPath).filter((file) => file.type === "web-manifest");
+  // Ask OSV.dev about every exact version
+  return checkPackagesWithOsv(lockFiles, options);
+}
+
+// One plain-English line saying what the package check did
+export function describePackageCheck(check: OsvCheckResult): string {
+  // No lock files with exact versions
+  if (check.status === "nothing-to-check") return "Package check: no lock files with exact versions found";
+  // OSV answered
+  if (check.status === "checked") return `Package check: ${check.packagesChecked} package versions checked on OSV.dev, ${check.vulnerablePackages} with known problems`;
+  // OSV couldn't be reached
+  return `Package check skipped: ${check.error ?? "OSV.dev could not be reached"}. The rest of the scan still ran.`;
 }

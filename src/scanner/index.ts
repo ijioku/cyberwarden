@@ -72,6 +72,22 @@ export function scan(targetPath: string, options: ScanOptions = {}): ScanResult 
   return { target, findings, skillHealth, harnessAdapters, ...(options.web ? { webScan: true } : {}) };
 }
 
+// The order of severities, worst first, for sorting merged findings
+const SEVERITY_ORDER_FOR_MERGE: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
+
+/**
+ * Add extra findings (from the --packages check) to a scan result, keeping
+ * worst-first order. Used by the command line and the MCP server.
+ */
+export function withExtraFindings(result: ScanResult, extra: ReadonlyArray<Finding>): ScanResult {
+  // Nothing to add: keep the result as it is
+  if (extra.length === 0) return result;
+  // Join both lists and sort worst first (sort is stable, so equal levels keep their order)
+  const findings = [...result.findings, ...extra].sort((a, b) => (SEVERITY_ORDER_FOR_MERGE[a.severity] ?? 9) - (SEVERITY_ORDER_FOR_MERGE[b.severity] ?? 9));
+  // Return a new result with the joined list
+  return { ...result, findings };
+}
+
 // Add the web-app files to the list of files to scan, without duplicates
 function withWebFiles(target: ScanTarget): ScanTarget {
   // Paths already discovered as AI agent config
