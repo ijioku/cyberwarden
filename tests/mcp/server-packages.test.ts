@@ -11,6 +11,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 // The code under test
 import { handleMcpRequest, handleMcpRequestAsync, MCP_TOOLS } from "../../src/mcp/server.js";
+// Runs the built server as a separate program for the crash test
+import { spawnSync } from "node:child_process";
 // The fake fetch type
 import type { FetchLike } from "../../src/supply-chain/osv.js";
 
@@ -124,5 +126,16 @@ describe("MCP packages option", () => {
     const payload = payloadOf(await handleMcpRequestAsync(call("scan_web", { path: root, packages: "true" }), "test", { fetch: forbidden }));
     // No package check
     expect(payload.packages).toBeUndefined();
+  });
+
+  it("purple: a line that is just null doesn't crash the server", () => {
+    // Send null, then a ping, to the built server; it must answer both and keep running
+    const run = spawnSync(process.execPath, ["dist/cli.cjs", "mcp"], { input: "null\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n", encoding: "utf-8", timeout: 20000 });
+    // Every line it printed
+    const lines = run.stdout.trim().split("\n").filter((l) => l.startsWith("{"));
+    // An "invalid request" answer for null
+    expect(lines.some((l) => l.includes("-32600"))).toBe(true);
+    // And the ping still got its answer, so the server kept going
+    expect(lines.some((l) => l.includes("\"id\":1") && l.includes("result"))).toBe(true);
   });
 });

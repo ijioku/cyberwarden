@@ -280,6 +280,18 @@ function matchingBrace(code: string, open: number): number {
   return -1;
 }
 
+// True when the "/" at `i` starts a Ruby regex literal rather than meaning "divided by"
+function startsRegex(content: string, i: number): boolean {
+  // The text before the slash on the same line
+  const before = content.substring(content.lastIndexOf("\n", i - 1) + 1, i);
+  // Start of a line (after spaces): a regex
+  if (before.trim() === "") return true;
+  // After an operator or opening bracket: ( , = ~ ! | & ? : ; { [ or a keyword like when/if/unless
+  if (/(?:[(,=~!|&?:;{[]|\b(?:when|if|unless|and|or|not|return|elsif|while|until|then)\b)\s*$/.test(before)) return true;
+  // A method name, a space, then no space after the slash: split /,/  or  scan /#\d+/
+  return /[a-z_]\w*[!?]?\s+$/.test(before) && !/\s/.test(content[i + 1] ?? " ");
+}
+
 /**
  * Ruby source with comments turned into spaces: "#" line comments and
  * =begin ... =end blocks. Strings ('...', "...", backticks), %-literals like
@@ -325,6 +337,46 @@ export function maskRuby(content: string): string {
       i = j;
       continue;
     }
+    // __END__ alone on a line ends the program: everything after it is data, not code
+    if (ch === "_" && (i === 0 || content[i - 1] === "\n") && /^__END__\r?(?:\n|$)/.test(content.substring(i, i + 9))) {
+      // Hide the rest of the file
+      out += blank(content.substring(i));
+      // Done
+      break;
+    }
+    // ?# is a one-character string (the # sign), not a comment; same for ?' ?" and ?/
+    if (ch === "?" && content[i + 1] !== undefined && !/\s/.test(content[i + 1]) && !/\w/.test(content[i + 2] ?? "") && !/[\w)\]]/.test(content[i - 1] ?? "")) {
+      // Copy both characters as they are
+      out += content.substring(i, i + 2);
+      // Continue after them
+      i += 2;
+      continue;
+    }
+    // A regex literal like /#{x}/ or /'/: read it like a string so # and quotes inside it don't count
+    if (ch === "/" && startsRegex(content, i)) {
+      // Start after the opening slash
+      let j = i + 1;
+      // #{ ... } depth inside the regex
+      let interp = 0;
+      // Scan to the closing slash on the same line
+      while (j < content.length && content[j] !== "\n") {
+        // Skip escaped characters
+        if (content[j] === "\\") { j += 2; continue; }
+        // #{ opens an interpolation
+        if (content[j] === "#" && content[j + 1] === "{") { interp++; j += 2; continue; }
+        // } closes it
+        if (interp > 0 && content[j] === "}") { interp--; j++; continue; }
+        // The closing slash
+        if (interp === 0 && content[j] === "/") { j++; break; }
+        // Next character
+        j++;
+      }
+      // Keep the regex
+      out += content.substring(i, j);
+      // Continue after it
+      i = j;
+      continue;
+    }
     // =begin at the start of a line opens a block comment that runs to =end
     if (ch === "=" && (i === 0 || content[i - 1] === "\n") && content.startsWith("=begin", i)) {
       // Find =end at the start of a later line
@@ -350,7 +402,8 @@ export function maskRuby(content: string): string {
       continue;
     }
     // A heredoc start like <<~SQL, <<-EOS or <<'TEXT' (not the << shift operator on numbers)
-    const heredoc = ch === "<" ? /^<<[~-]?(["'`]?)([A-Za-z_]\w*)\1/.exec(content.substring(i, i + 80)) : null;
+    // (only after a space, bracket, comma or =, so list<<item and 1<<2 stay shift operators)
+    const heredoc = ch === "<" && (i === 0 || /[\s(,=]/.test(content[i - 1])) ? /^<<[~-]?(["'`]?)([A-Za-z_]\w*)\1/.exec(content.substring(i, i + 80)) : null;
     // Remember its end word; its body starts on the next line
     if (heredoc) {
       // Queue the end word
@@ -362,7 +415,7 @@ export function maskRuby(content: string): string {
       continue;
     }
     // %q(...), %Q[...], %w{...}, %x(...), %i<...> and plain %(...) literals
-    const percent = ch === "%" ? /^%[qQwWiIxs]?([([{<|!/])/.exec(content.substring(i, i + 3)) : null;
+    const percent = ch === "%" ? /^%[qQwWiIxsr]?([([{<|!/])/.exec(content.substring(i, i + 3)) : null;
     // Only when the % isn't the modulo operator after a value (letters, digits, ) or ])
     if (percent && !/[\w)\]]\s*$/.test(content.substring(Math.max(0, i - 3), i))) {
       // The opening bracket

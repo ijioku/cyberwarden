@@ -34,9 +34,9 @@ function ruleIds(findings: ReadonlyArray<Finding>): ReadonlyArray<string> {
 }
 
 describe("Ruby rule set", () => {
-  it("has 11 rules, all webapp, with unique ids", () => {
-    // 11 rules
-    expect(rubyRules).toHaveLength(11);
+  it("has 12 rules, all webapp, with unique ids", () => {
+    // 12 rules
+    expect(rubyRules).toHaveLength(12);
     // All in the webapp category with webapp-rb- ids
     expect(rubyRules.every((r) => r.category === "webapp" && r.id.startsWith("webapp-rb-"))).toBe(true);
     // Unique ids
@@ -182,13 +182,80 @@ describe("Ruby purple team: evasions are still caught", () => {
   });
 });
 
+describe("round 2 review fixes (Dec 31)", () => {
+  // Each case: a name, the code and the rule that must fire
+  const caught: ReadonlyArray<readonly [string, string, string]> = [
+    ["# inside a regex before bad code", "x =~ /#/; eval(params[:c])", "webapp-rb-code-exec"],
+    ["# inside %r{} before bad code", "ok = %r{#}; system(\"ls #{params[:d]}\")", "webapp-rb-shell-injection"],
+    ["regex with #{} before bad code", "x =~ /a#{b}/; eval(params[:x])", "webapp-rb-code-exec"],
+    ["?# character before bad code", "c = ?#; eval(params[:x])", "webapp-rb-code-exec"],
+    ["array-form SQL", "User.find_by_sql([\"SELECT * FROM users WHERE id = #{params[:id]}\"])", "webapp-rb-sql-injection"],
+    ["render inline from params", "render inline: params[:tpl]", "webapp-rb-code-exec"],
+    ["render file from params", "render file: params[:path]", "webapp-rb-path-traversal"],
+    ["const_get from params", "Object.const_get(params[:k])", "webapp-rb-code-exec"],
+    ["URI.open from params", "body = URI.open(params[:url]).read", "webapp-rb-ssrf"],
+    ["Net::HTTP.get from params", "Net::HTTP.get(URI(params[:url]))", "webapp-rb-ssrf"],
+    ["sh -c with separate pieces", "system(\"sh\", \"-c\", params[:cmd])", "webapp-rb-shell-injection"],
+    ["Faraday ssl verify false", "Faraday.new(url, ssl: { verify: false })", "webapp-rb-tls-off"],
+    ["redirect to an interpolated param", "redirect_to \"#{params[:next]}\"", "webapp-rb-open-redirect"],
+    ["redirect_back to a param", "redirect_back fallback_location: params[:to]", "webapp-rb-open-redirect"],
+    ["Arel.sql on params", "Post.order(Arel.sql(params[:s]))", "webapp-rb-sql-injection"],
+  ];
+  // Run each caught case
+  for (const [name, code, rule] of caught) {
+    it(`catches ${name}`, () => {
+      // The rule must be in the findings
+      expect(ruleIds(rb(code))).toContain(rule);
+    });
+  }
+
+  it("no false alarm: html_safe with every value escaped by h()", () => {
+    // Every interpolation is escaped
+    expect(rb("\"<b>#{ERB::Util.h(title)}</b>\".html_safe")).toHaveLength(0);
+  });
+
+  it("system with a non-request value is high, not critical", () => {
+    // Rails.env isn't visitor input
+    expect(rb("system \"echo #{Rails.env}\"")[0].severity).toBe("high");
+  });
+
+  it("a regex with a quote doesn't turn a comment into code", () => {
+    // /'/ used to open a fake string, keeping the comment as code
+    expect(rb("s.gsub(/'/, '') # eval(params[:x])")).toHaveLength(0);
+  });
+
+  it("list<<item isn't read as a heredoc that hides the rest of the file from masking", () => {
+    // The comment after it must still be masked
+    expect(maskRuby("list<<item\n# eval(params[:x])\n")).not.toContain("eval");
+  });
+
+  it("code after __END__ is data, not code", () => {
+    // Bad-looking text after __END__
+    expect(rb("puts 1\n__END__\neval(params[:x])\n")).toHaveLength(0);
+  });
+
+  it("stays fast on a 400 KB file of unclosed heredocs (took 8.7 s and 11.4 s before)", () => {
+    // 35,000 lines that each open a heredoc that never closes
+    const sqlBomb = "where <<~S\n".repeat(35000);
+    // Same for shell calls
+    const shellBomb = "system <<~S\n".repeat(35000);
+    // Time both
+    const start = Date.now();
+    // Run every Ruby rule on each
+    rb(sqlBomb);
+    rb(shellBomb);
+    // Both together well under 2 seconds
+    expect(Date.now() - start).toBeLessThan(2000);
+  });
+});
+
 describe("Gemfile and Gemfile.lock", () => {
   // Run the package-list rules on a Gemfile
   const gem = (content: string): ReadonlyArray<Finding> => dependencyRules.flatMap((r) => r.check({ path: "Gemfile", type: "web-manifest", content }));
 
   it("red: catches http sources, two global sources and unpinned git gems", () => {
     // A risky Gemfile
-    const findings = gem("source \"http://rubygems.org\"\nsource \"https://gems.corp\"\ngem \"foo\", git: \"https://github.com/x/foo\"\n");
+    const findings = gem("source \"http://rubygems.org\"\nsource \"https://gems.corp\" # private gems\ngem \"foo\", git: \"https://github.com/x/foo\"\n");
     // Plain http, two global sources, unpinned git
     expect(findings).toHaveLength(3);
   });

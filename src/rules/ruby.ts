@@ -5,7 +5,7 @@
 // text as code, shell commands and SQL built with #{...}, unsafe loading of
 // saved data, HTML marked safe, switched-off certificate checks, mass
 // assignment, open redirects, file paths from the request, weak random
-// numbers and CSRF protection turned off. Comments, =begin/=end blocks and
+// numbers, CSRF protection turned off and server-side requests to visitor addresses. Comments, =begin/=end blocks and
 // test files are ignored. These are pattern checks, not a proof of safety.
 
 // Shared types for files, findings and rules
@@ -82,26 +82,76 @@ function splitArgs(args: string): ReadonlyArray<string> {
   return parts.filter((part) => part !== "");
 }
 
-// The body of the heredoc named by `arg` (like <<~SQL), read from the lines after `at`; empty if none
+// One cached table per file: line-end position -> the heredocs that start on that line (end word and body)
+let heredocCacheCode: string | null = null;
+let heredocCache = new Map<number, Array<{ readonly word: string; readonly body: string }>>();
+
+// Read every heredoc in the file once (a single pass), so looking one up later is instant
+function heredocTable(code: string): Map<number, Array<{ readonly word: string; readonly body: string }>> {
+  // Already built for this file
+  if (code === heredocCacheCode) return heredocCache;
+  // The table we build
+  const table = new Map<number, Array<{ word: string; body: string }>>();
+  // Where we are in the file
+  let pos = 0;
+  // Go line by line
+  while (pos < code.length) {
+    // End of this line
+    const lineEnd = code.indexOf("\n", pos);
+    // Last line: no body can follow it
+    if (lineEnd === -1) break;
+    // Heredoc starts on this line that can hold #{...} (<<~'X' with single quotes can't)
+    const starts = [...code.substring(pos, lineEnd).matchAll(/(?:^|[\s(,=])<<[~-]?(["`]?)([A-Za-z_]\w*)\1/g)].map((m) => m[2]);
+    // Next line starts here
+    let next = lineEnd + 1;
+    // Read each heredoc body in turn
+    const bodies: Array<{ word: string; body: string }> = [];
+    // One body per start
+    for (const word of starts) {
+      // Where this body starts
+      const bodyStart = next;
+      // Read lines until the end word (or the end of the file)
+      while (next < code.length) {
+        // End of the body line
+        const end = code.indexOf("\n", next);
+        // Its text
+        const line = code.substring(next, end === -1 ? code.length : end);
+        // The end word closes the body
+        if (line.trim() === word) { bodies.push({ word, body: code.substring(bodyStart, next) }); next = end === -1 ? code.length : end + 1; break; }
+        // Move to the next line
+        next = end === -1 ? code.length : end + 1;
+        // Ran off the end: the body is the rest of the file
+        if (next >= code.length) bodies.push({ word, body: code.substring(bodyStart) });
+      }
+    }
+    // Remember the bodies for this line
+    if (bodies.length > 0) table.set(lineEnd, bodies);
+    // Carry on after the bodies (lines inside a body are not read as code here)
+    pos = next;
+  }
+  // Cache it
+  heredocCacheCode = code;
+  heredocCache = table;
+  // Hand it back
+  return table;
+}
+
+// The body of the heredoc named by `arg` (like <<~SQL), started on the line of `at`; empty if none
 function heredocBody(code: string, arg: string, at: number): string {
   // <<~SQL, <<-SQL or <<SQL; single quotes (<<~'SQL') mean no #{...} inside, so they don't count
   const start = /^<<[~-]?(["`]?)([A-Za-z_]\w*)\1/.exec(arg.trim());
   // Not a heredoc that can hold #{...}
   if (!start) return "";
-  // The body starts on the next line
+  // The end of the line the call is on
   const lineEnd = code.indexOf("\n", at);
-  // No next line
-  if (lineEnd === -1) return "";
-  // The line that ends the heredoc
-  const end = new RegExp(`^\\s*${start[2]}\\s*$`, "m").exec(code.substring(lineEnd + 1));
-  // Everything up to that line (or the rest of the file if it's missing)
-  return code.substring(lineEnd + 1, end ? lineEnd + 1 + end.index : code.length);
+  // The heredocs starting on that line, then the one with this end word
+  return heredocTable(code).get(lineEnd)?.find((h) => h.word === start[2])?.body ?? "";
 }
 
 // True when an argument builds text from changing parts: "#{x}", `#{x}`, %Q(#{x}), "a" + x, "%s" % x, format(...)
 function isBuiltString(arg: string, code = "", at = 0): boolean {
-  // The argument without spaces around it
-  const text = arg.trim();
+  // The argument without spaces around it, and without the [ of the array form where(["... #{x}"])
+  const text = arg.trim().replace(/^\[\s*/, "");
   // "...#{...}" or `...#{...}` (double quotes and backticks interpolate; single quotes don't)
   if (/^(?:"[^"]*#\{|`[^`]*#\{|%[QWIx]?[([{<|!][^\n]*#\{)/.test(text)) return true;
   // A heredoc whose body has #{...}
@@ -190,6 +240,26 @@ const codeExecRule = rubyRule(
         "user.send(params[:field])",
         "user.public_send(params[:field]) if %w[name email].include?(params[:field])");
     }
+    // render inline: runs visitor text as an ERB template (Ruby code inside <%= %>)
+    for (const match of findAll(code, /\brender\s*\(?\s*(?:inline|plain_template)\s*:\s*(?:params|request\.|cookies\[|"[^"\n]*#\{)/g)) {
+      // Report it
+      add(out, "webapp-rb-code-exec", "critical", file, match.index ?? 0,
+        "Visitor text is run as a template",
+        "render inline: treats the text as an ERB template, and <%= %> inside it runs Ruby code. A visitor who controls the text can run commands on the server.",
+        "Render a fixed template and pass the text in as a variable",
+        "render inline: params[:tpl]",
+        "render :preview, locals: { text: params[:tpl] }");
+    }
+    // const_get / instance_variable_get with a name from the request
+    for (const match of findAll(code, /\b(?:const_get|instance_variable_get|instance_variable_set|class_variable_get|method)\s*\(\s*(?:params|request\.|cookies\[|"[^"\n]*#\{[^}]*(?:params|request))/g)) {
+      // Report it
+      add(out, "webapp-rb-code-exec", "high", file, match.index ?? 0,
+        "A visitor chooses which class, method or variable is used",
+        "const_get, method() and instance_variable_get with request text let a visitor reach classes, methods or data you never meant to expose.",
+        "Map allowed names to values with a fixed hash",
+        "Object.const_get(params[:k])",
+        "{ \"csv\" => CsvExport }.fetch(params[:k])");
+    }
     // params[...].constantize turns visitor text into any class
     for (const match of findAll(code, /\.\s*(?:constantize|safe_constantize)\b/g)) {
       // Only when the line uses request values
@@ -222,19 +292,27 @@ const shellRule = rubyRule(
       const args = rubyArgs(code, (match.index ?? 0) + match[0].length);
       // The separate pieces (an env hash first is allowed)
       const parts = splitArgs(args).filter((part) => !/^\{/.test(part));
+      // system("sh", "-c", text) runs text through a shell even though the pieces are separate
+      const shellDashC = parts.length >= 3 && /^["'](?:(?:\/usr)?\/bin\/)?(?:sh|bash|zsh|dash)["']$/.test(parts[0]) && /^["']-c["']$/.test(parts[1]) && !isPlainLiteral(parts[2]);
       // Several pieces ("ls", dir) don't go through the shell, which is the safe form
-      if (parts.length !== 1) continue;
-      // Only when the one string is built or comes from the request
-      if (!isBuiltString(parts[0], code, match.index ?? 0) && !UNTRUSTED.test(parts[0])) continue;
+      if (parts.length !== 1 && !shellDashC) continue;
+      // The command text that reaches the shell
+      const command = shellDashC ? parts[2] : parts[0];
+      // Only when it is built or comes from outside
+      if (!shellDashC && !isBuiltString(command, code, match.index ?? 0) && !UNTRUSTED.test(command)) continue;
+      // Critical when request values are in it; high when it's built from other values (a person should check where they come from)
+      const severity: Severity = UNTRUSTED.test(command) || UNTRUSTED.test(heredocBody(code, command, match.index ?? 0)) ? "critical" : "high";
       // Report it
-      add(out, "webapp-rb-shell-injection", "critical", file, match.index ?? 0, "A shell command is built from changing text", description,
+      add(out, "webapp-rb-shell-injection", severity, file, match.index ?? 0, "A shell command is built from changing text", description,
         "Pass the program and each value as separate arguments: system(\"convert\", name, \"out.png\")",
         "system(\"convert #{name} out.png\")", "system(\"convert\", name, \"out.png\")");
     }
     // `...#{...}` backticks and %x(...#{...})
     for (const match of findAll(code, /`[^`\n]*#\{|%x[([{<|!][^\n]*#\{/g)) {
+      // Critical when request values are on the line, high otherwise
+      const severity: Severity = UNTRUSTED.test(lineTextAt(code, match.index ?? 0)) ? "critical" : "high";
       // Report it
-      add(out, "webapp-rb-shell-injection", "critical", file, match.index ?? 0, "A shell command is built from changing text", description,
+      add(out, "webapp-rb-shell-injection", severity, file, match.index ?? 0, "A shell command is built from changing text", description,
         "Use Open3.capture2 with separate arguments instead of backticks",
         "`ping -c 1 #{host}`", "Open3.capture2(\"ping\", \"-c\", \"1\", host)");
     }
@@ -281,6 +359,16 @@ const sqlRule = rubyRule(
         "Use placeholders (where(\"name = ?\", name)) or a hash (where(name: name)); for order, check the column against a fixed list",
         "User.where(\"email = '#{params[:email]}'\")",
         "User.where(email: params[:email])");
+    }
+    // Arel.sql marks text as trusted SQL, so request values inside it go straight into the query
+    for (const match of findAll(code, /\bArel\s*\.\s*sql\s*\(\s*(?:params|request\.|cookies\[|"[^"\n]*#\{)/g)) {
+      // Report it
+      add(out, "webapp-rb-sql-injection", "critical", file, match.index ?? 0,
+        "Visitor text is marked as trusted SQL",
+        "Arel.sql tells Rails the text is safe SQL. Request values inside it can change the query (SQL injection).",
+        "Check the value against a fixed list of columns before using it",
+        "Post.order(Arel.sql(params[:sort]))",
+        "Post.order(SORTS.fetch(params[:sort], :created_at))");
     }
   }
 );
@@ -338,6 +426,10 @@ const xssRule = rubyRule(
       const subject = match[0].startsWith("raw") ? rubyArgs(code, (match.index ?? 0) + match[0].length) : line.substring(0, line.indexOf(".html_safe") === -1 ? line.length : line.indexOf(".html_safe"));
       // Only when it holds #{...} or request values
       if (!/#\{/.test(subject) && !UNTRUSTED.test(subject)) continue;
+      // Every #{...} already escaped with h(), sanitize() and friends is safe
+      const pieces = [...subject.matchAll(/#\{([^}]*)\}/g)].map((m) => m[1].trim());
+      // All pieces escaped, and no request value outside them
+      if (pieces.length > 0 && pieces.every((p) => /^(?:h|ERB::Util\.h|ERB::Util\.html_escape|html_escape|sanitize|escape_once|CGI\.escapeHTML)\s*\(/.test(p)) && !UNTRUSTED.test(subject.replace(/#\{[^}]*\}/g, ""))) continue;
       // Report it
       add(out, "webapp-rb-xss", "high", file, match.index ?? 0,
         "Visitor text is marked as safe HTML",
@@ -359,7 +451,7 @@ const tlsRule = rubyRule(
   },
   (file, code, out) => {
     // Every common way of turning the checks off
-    for (const match of findAll(code, /\bVERIFY_NONE\b|\b(?:ssl_verify(?:_peer|_mode|_host)?|verify_ssl|ssl_verifypeer|ssl_verifyhost)\b\s*(?::|=>|=)\s*(?:false|0)\b/g)) {
+    for (const match of findAll(code, /\bssl\s*(?::|=>)\s*\{[^}\n]*\bverify\s*(?::|=>)\s*false\b|\bVERIFY_NONE\b|\b(?:ssl_verify(?:_peer|_mode|_host)?|verify_ssl|ssl_verifypeer|ssl_verifyhost)\b\s*(?::|=>|=)\s*(?:false|0)\b/g)) {
       // Report it
       add(out, "webapp-rb-tls-off", "high", file, match.index ?? 0,
         "HTTPS certificate checking is switched off",
@@ -403,7 +495,7 @@ const redirectRule = rubyRule(
   },
   (file, code, out) => {
     // redirect_to with a request value
-    for (const match of findAll(code, /\bredirect_to\s*\(?\s*(?:params|cookies\s*\[|request\.(?:referr?er|params|query_parameters))/g)) {
+    for (const match of findAll(code, /\bredirect_to\s*\(?\s*(?:params|cookies\s*\[|request\.(?:referr?er|params|query_parameters)|"[^"\n]*#\{[^}]*(?:params|request|cookies))|\bredirect_back\b[^\n]*\bfallback_location\s*:\s*(?:params|request\.)/g)) {
       // Report it
       add(out, "webapp-rb-open-redirect", "high", file, match.index ?? 0,
         "Visitors are sent to an address from the request",
@@ -425,7 +517,7 @@ const pathRule = rubyRule(
   },
   (file, code, out) => {
     // File calls that take a path
-    for (const match of findAll(code, /\b(?:File|IO)\s*\.\s*(?:read|open|write|binread|binwrite|readlines|foreach|delete|unlink|join|expand_path)\b|(?<![\w.])send_file\b|\bFileUtils\s*\.\s*(?:rm|rm_r|rm_rf|rm_f|cp|cp_r|mv|remove_file)\b|\bRails\s*\.\s*root\s*\.\s*join\b/g)) {
+    for (const match of findAll(code, /\brender\s*\(?\s*(?:file|template)\s*:|\b(?:File|IO)\s*\.\s*(?:read|open|write|binread|binwrite|readlines|foreach|delete|unlink|join|expand_path)\b|(?<![\w.])send_file\b|\bFileUtils\s*\.\s*(?:rm|rm_r|rm_rf|rm_f|cp|cp_r|mv|remove_file)\b|\bRails\s*\.\s*root\s*\.\s*join\b/g)) {
       // The arguments
       const args = rubyArgs(code, (match.index ?? 0) + match[0].length);
       // Only when request values are in them
@@ -501,6 +593,34 @@ const csrfRule = rubyRule(
   }
 );
 
+// The server fetching a web address the visitor chose (SSRF)
+const ssrfRule = rubyRule(
+  {
+    id: "webapp-rb-ssrf",
+    name: "Ruby: server fetches a web address the visitor chose",
+    description: "Finds URI.open, Net::HTTP, HTTParty, Faraday, RestClient and Excon calls whose address comes from the request.",
+    severity: "high",
+  },
+  (file, code, out) => {
+    // HTTP client calls that take an address
+    for (const match of findAll(code, /\bURI\s*\.\s*open\b|\bNet::HTTP\s*\.\s*(?:get|get_response|post_form|start)\b|\bHTTParty\s*\.\s*(?:get|post|put|patch|delete|head)\b|\bFaraday\s*\.\s*(?:get|post|new)\b|\bRestClient\s*\.\s*(?:get|post|put|delete)\b|\bExcon\s*\.\s*(?:get|post|new)\b/g)) {
+      // The arguments
+      const args = rubyArgs(code, (match.index ?? 0) + match[0].length);
+      // The address (first piece)
+      const address = splitArgs(args)[0] ?? "";
+      // Only when the address comes from the request
+      if (!UNTRUSTED.test(address)) continue;
+      // Report it
+      add(out, "webapp-rb-ssrf", "high", file, match.index ?? 0,
+        "The server fetches an address the visitor chose",
+        "A visitor can make your server call internal addresses, like the cloud metadata service at 169.254.169.254 or an admin page, and see the reply (server-side request forgery).",
+        "Only allow addresses on a fixed list of hosts, and block private and local IP ranges",
+        "URI.open(params[:url])",
+        "url = allowed_url!(params[:url]); Net::HTTP.get(URI(url))");
+    }
+  }
+);
+
 // All Ruby rules, in report order
 export const rubyRules: ReadonlyArray<Rule> = [
   codeExecRule,
@@ -514,4 +634,5 @@ export const rubyRules: ReadonlyArray<Rule> = [
   pathRule,
   weakCryptoRule,
   csrfRule,
+  ssrfRule,
 ];

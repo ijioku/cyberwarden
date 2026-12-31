@@ -79,7 +79,7 @@ const packageSourceRule: Rule = {
           "Use https://rubygems.org", "source \"http://rubygems.org\"", "source \"https://rubygems.org\"", "webapp-deps-package-source");
       }
       // More than one top-level source lets a public gem replace a private one (dependency confusion)
-      const sources = findAll(file.content, /^source\s*\(?\s*["'][^"']+["']\s*\)?\s*$/gm);
+      const sources = findAll(file.content, /^source\s*\(?\s*["'][^"']+["']\s*\)?\s*(?:#.*)?$/gm);
       // Two or more global sources
       if (sources.length > 1) {
         // Add the finding on the second one

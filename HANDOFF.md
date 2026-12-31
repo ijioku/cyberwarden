@@ -14,16 +14,8 @@ PR #4: branch `harden-rust-python-scan`, a draft into `feat/windows-desktop-app`
 - [x] MCP tools take a `packages` option. Commit 54c47c2, 13 MCP tests pass. tests/mcp and tests/gate now run in `npm test`.
 - [x] Ruby checks (11 rules) plus Gemfile and Gemfile.lock. Commit 4ca921c, 74 Ruby tests pass.
 - [x] The public GitHub Action keeps `web: "true"` results the same; a new `web-more-languages` input opts in. Commit c033fab, action tests 32/32. `npm test` 2,809 passed, 0 failed.
-- [~] Fix the round 2 review findings. Started 2026-12-31 after c033fab. Left to do:
-  - heredoc search speed
-  - `#` inside a regex and the `?#` character hiding code
-  - MCP crash on a `null` line
-  - Rails gaps: array-form SQL, `render inline:`/`file:`, `const_get`, `URI.open`, `system("sh","-c",x)`, `ssl: { verify: false }`, `redirect_to "#{...}"`
-  - 2 false alarms: `system "#{Rails.env}"` rated critical, and `html_safe` with `h()`
-  - Gemfile source line with a comment
-  - `list<<item` read as a heredoc
-  - `__END__`
-- [ ] Update both logs with round 2's numbers.
+- [x] Fixed the round 2 review findings (this commit). The slow heredoc file went from 8.7 s and 11.4 s to 71 ms and 63 ms. 15 missed attacks and 2 false alarms are fixed, and the MCP `null` crash is fixed. A 12th Ruby rule (SSRF) was added. `npm test` 2,831 passed, 0 failed.
+- [~] Update both logs with round 2's numbers. Started 2026-12-31.
 - [!] Dozen: test PR #4 on Windows and reply y or n (steps under "Waits on Dozen's PC" below).
 - [!] Dozen: live OSV.dev check (the same steps' last command).
 - [!] Dozen: startup restart test (see below).
@@ -73,7 +65,7 @@ Checked against the files, tests and GitHub on 2026-12-23. The PR #4 sections be
   2. Check Ruby (`.rb`) as app code, plus `Gemfile` and `Gemfile.lock` packages.
   3. Keep the public GitHub Action's `web: "true"` scans exactly as before unless a new input opts in.
   - Status of each step: see the "Round 2 progress" line below.
-- **Round 2 progress:** steps 1 to 3 done (MCP `packages` option; 11 Ruby rules with Gemfile and Gemfile.lock checks; the public Action keeps `web: "true"` as before, with a new `web-more-languages` input to opt in). Next: full tests, second review, logs.
+- **Round 2 progress:** steps 1 to 3 done, plus the review fixes (MCP `packages` option; 11 Ruby rules with Gemfile and Gemfile.lock checks; the public Action keeps `web: "true"` as before, with a new `web-more-languages` input to opt in). Next: full tests, second review, logs.
 - **Not to do without Dozen's yes:** changing the MIT licence in `package.json` (his licence decision), and the "false-alarm scorer" idea (not approved).
 - **Other AI sessions:** a Claude Code session on Dozen's PC works on `feat/windows-desktop-app`. Don't push to that branch from here, and keep PR #4's changes on its own branch.
 

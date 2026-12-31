@@ -30605,6 +30605,12 @@ function matchingBrace(code, open2) {
   }
   return -1;
 }
+function startsRegex(content, i) {
+  const before = content.substring(content.lastIndexOf("\n", i - 1) + 1, i);
+  if (before.trim() === "") return true;
+  if (/(?:[(,=~!|&?:;{[]|\b(?:when|if|unless|and|or|not|return|elsif|while|until|then)\b)\s*$/.test(before)) return true;
+  return /[a-z_]\w*[!?]?\s+$/.test(before) && !/\s/.test(content[i + 1] ?? " ");
+}
 function maskRuby(content) {
   let out = "";
   let i = 0;
@@ -30627,6 +30633,43 @@ function maskRuby(content) {
       i = j;
       continue;
     }
+    if (ch === "_" && (i === 0 || content[i - 1] === "\n") && /^__END__\r?(?:\n|$)/.test(content.substring(i, i + 9))) {
+      out += blank(content.substring(i));
+      break;
+    }
+    if (ch === "?" && content[i + 1] !== void 0 && !/\s/.test(content[i + 1]) && !/\w/.test(content[i + 2] ?? "") && !/[\w)\]]/.test(content[i - 1] ?? "")) {
+      out += content.substring(i, i + 2);
+      i += 2;
+      continue;
+    }
+    if (ch === "/" && startsRegex(content, i)) {
+      let j = i + 1;
+      let interp = 0;
+      while (j < content.length && content[j] !== "\n") {
+        if (content[j] === "\\") {
+          j += 2;
+          continue;
+        }
+        if (content[j] === "#" && content[j + 1] === "{") {
+          interp++;
+          j += 2;
+          continue;
+        }
+        if (interp > 0 && content[j] === "}") {
+          interp--;
+          j++;
+          continue;
+        }
+        if (interp === 0 && content[j] === "/") {
+          j++;
+          break;
+        }
+        j++;
+      }
+      out += content.substring(i, j);
+      i = j;
+      continue;
+    }
     if (ch === "=" && (i === 0 || content[i - 1] === "\n") && content.startsWith("=begin", i)) {
       const endMatch = /\n=end\b[^\n]*/.exec(content.substring(i));
       const stop = endMatch ? i + endMatch.index + endMatch[0].length : content.length;
@@ -30641,14 +30684,14 @@ function maskRuby(content) {
       i = stop;
       continue;
     }
-    const heredoc = ch === "<" ? /^<<[~-]?(["'`]?)([A-Za-z_]\w*)\1/.exec(content.substring(i, i + 80)) : null;
+    const heredoc = ch === "<" && (i === 0 || /[\s(,=]/.test(content[i - 1])) ? /^<<[~-]?(["'`]?)([A-Za-z_]\w*)\1/.exec(content.substring(i, i + 80)) : null;
     if (heredoc) {
       pendingHeredocs.push(heredoc[2]);
       out += heredoc[0];
       i += heredoc[0].length;
       continue;
     }
-    const percent = ch === "%" ? /^%[qQwWiIxs]?([([{<|!/])/.exec(content.substring(i, i + 3)) : null;
+    const percent = ch === "%" ? /^%[qQwWiIxsr]?([([{<|!/])/.exec(content.substring(i, i + 3)) : null;
     if (percent && !/[\w)\]]\s*$/.test(content.substring(Math.max(0, i - 3), i))) {
       const open2 = percent[1];
       const close = closers[open2] ?? open2;
@@ -30851,7 +30894,7 @@ var packageSourceRule = {
           "webapp-deps-package-source"
         );
       }
-      const sources = findAll(file2.content, /^source\s*\(?\s*["'][^"']+["']\s*\)?\s*$/gm);
+      const sources = findAll(file2.content, /^source\s*\(?\s*["'][^"']+["']\s*\)?\s*(?:#.*)?$/gm);
       if (sources.length > 1) {
         add(
           out,
@@ -48013,16 +48056,47 @@ function splitArgs2(args) {
   parts.push(args.substring(start).trim());
   return parts.filter((part) => part !== "");
 }
+var heredocCacheCode = null;
+var heredocCache = /* @__PURE__ */ new Map();
+function heredocTable(code) {
+  if (code === heredocCacheCode) return heredocCache;
+  const table = /* @__PURE__ */ new Map();
+  let pos = 0;
+  while (pos < code.length) {
+    const lineEnd = code.indexOf("\n", pos);
+    if (lineEnd === -1) break;
+    const starts = [...code.substring(pos, lineEnd).matchAll(/(?:^|[\s(,=])<<[~-]?(["`]?)([A-Za-z_]\w*)\1/g)].map((m) => m[2]);
+    let next = lineEnd + 1;
+    const bodies = [];
+    for (const word of starts) {
+      const bodyStart = next;
+      while (next < code.length) {
+        const end = code.indexOf("\n", next);
+        const line = code.substring(next, end === -1 ? code.length : end);
+        if (line.trim() === word) {
+          bodies.push({ word, body: code.substring(bodyStart, next) });
+          next = end === -1 ? code.length : end + 1;
+          break;
+        }
+        next = end === -1 ? code.length : end + 1;
+        if (next >= code.length) bodies.push({ word, body: code.substring(bodyStart) });
+      }
+    }
+    if (bodies.length > 0) table.set(lineEnd, bodies);
+    pos = next;
+  }
+  heredocCacheCode = code;
+  heredocCache = table;
+  return table;
+}
 function heredocBody(code, arg, at) {
   const start = /^<<[~-]?(["`]?)([A-Za-z_]\w*)\1/.exec(arg.trim());
   if (!start) return "";
   const lineEnd = code.indexOf("\n", at);
-  if (lineEnd === -1) return "";
-  const end = new RegExp(`^\\s*${start[2]}\\s*$`, "m").exec(code.substring(lineEnd + 1));
-  return code.substring(lineEnd + 1, end ? lineEnd + 1 + end.index : code.length);
+  return heredocTable(code).get(lineEnd)?.find((h) => h.word === start[2])?.body ?? "";
 }
 function isBuiltString2(arg, code = "", at = 0) {
-  const text = arg.trim();
+  const text = arg.trim().replace(/^\[\s*/, "");
   if (/^(?:"[^"]*#\{|`[^`]*#\{|%[QWIx]?[([{<|!][^\n]*#\{)/.test(text)) return true;
   if (/^<<[~-]?["`]?[A-Za-z_]/.test(text) && heredocBody(code, text, at).includes("#{")) return true;
   if (/["']\s*\+|\+\s*["']/.test(text)) return true;
@@ -48089,6 +48163,34 @@ var codeExecRule2 = rubyRule(
         "user.public_send(params[:field]) if %w[name email].include?(params[:field])"
       );
     }
+    for (const match of findAll(code, /\brender\s*\(?\s*(?:inline|plain_template)\s*:\s*(?:params|request\.|cookies\[|"[^"\n]*#\{)/g)) {
+      add2(
+        out,
+        "webapp-rb-code-exec",
+        "critical",
+        file2,
+        match.index ?? 0,
+        "Visitor text is run as a template",
+        "render inline: treats the text as an ERB template, and <%= %> inside it runs Ruby code. A visitor who controls the text can run commands on the server.",
+        "Render a fixed template and pass the text in as a variable",
+        "render inline: params[:tpl]",
+        "render :preview, locals: { text: params[:tpl] }"
+      );
+    }
+    for (const match of findAll(code, /\b(?:const_get|instance_variable_get|instance_variable_set|class_variable_get|method)\s*\(\s*(?:params|request\.|cookies\[|"[^"\n]*#\{[^}]*(?:params|request))/g)) {
+      add2(
+        out,
+        "webapp-rb-code-exec",
+        "high",
+        file2,
+        match.index ?? 0,
+        "A visitor chooses which class, method or variable is used",
+        "const_get, method() and instance_variable_get with request text let a visitor reach classes, methods or data you never meant to expose.",
+        "Map allowed names to values with a fixed hash",
+        "Object.const_get(params[:k])",
+        '{ "csv" => CsvExport }.fetch(params[:k])'
+      );
+    }
     for (const match of findAll(code, /\.\s*(?:constantize|safe_constantize)\b/g)) {
       if (!UNTRUSTED2.test(lineTextAt(code, match.index ?? 0))) continue;
       add2(
@@ -48118,12 +48220,15 @@ var shellRule2 = rubyRule(
     for (const match of findAll(code, /(?<![\w.])(?:Kernel\s*\.\s*)?(?:system|exec|spawn)\b|\bProcess\s*\.\s*spawn\b|\bIO\s*\.\s*popen\b|\bOpen3\s*\.\s*(?:capture2e?|capture3|popen2e?|popen3|pipeline\w*)\b/g)) {
       const args = rubyArgs(code, (match.index ?? 0) + match[0].length);
       const parts = splitArgs2(args).filter((part) => !/^\{/.test(part));
-      if (parts.length !== 1) continue;
-      if (!isBuiltString2(parts[0], code, match.index ?? 0) && !UNTRUSTED2.test(parts[0])) continue;
+      const shellDashC = parts.length >= 3 && /^["'](?:(?:\/usr)?\/bin\/)?(?:sh|bash|zsh|dash)["']$/.test(parts[0]) && /^["']-c["']$/.test(parts[1]) && !isPlainLiteral2(parts[2]);
+      if (parts.length !== 1 && !shellDashC) continue;
+      const command = shellDashC ? parts[2] : parts[0];
+      if (!shellDashC && !isBuiltString2(command, code, match.index ?? 0) && !UNTRUSTED2.test(command)) continue;
+      const severity = UNTRUSTED2.test(command) || UNTRUSTED2.test(heredocBody(code, command, match.index ?? 0)) ? "critical" : "high";
       add2(
         out,
         "webapp-rb-shell-injection",
-        "critical",
+        severity,
         file2,
         match.index ?? 0,
         "A shell command is built from changing text",
@@ -48134,10 +48239,11 @@ var shellRule2 = rubyRule(
       );
     }
     for (const match of findAll(code, /`[^`\n]*#\{|%x[([{<|!][^\n]*#\{/g)) {
+      const severity = UNTRUSTED2.test(lineTextAt(code, match.index ?? 0)) ? "critical" : "high";
       add2(
         out,
         "webapp-rb-shell-injection",
-        "critical",
+        severity,
         file2,
         match.index ?? 0,
         "A shell command is built from changing text",
@@ -48190,6 +48296,20 @@ var sqlRule3 = rubyRule(
         'Use placeholders (where("name = ?", name)) or a hash (where(name: name)); for order, check the column against a fixed list',
         `User.where("email = '#{params[:email]}'")`,
         "User.where(email: params[:email])"
+      );
+    }
+    for (const match of findAll(code, /\bArel\s*\.\s*sql\s*\(\s*(?:params|request\.|cookies\[|"[^"\n]*#\{)/g)) {
+      add2(
+        out,
+        "webapp-rb-sql-injection",
+        "critical",
+        file2,
+        match.index ?? 0,
+        "Visitor text is marked as trusted SQL",
+        "Arel.sql tells Rails the text is safe SQL. Request values inside it can change the query (SQL injection).",
+        "Check the value against a fixed list of columns before using it",
+        "Post.order(Arel.sql(params[:sort]))",
+        "Post.order(SORTS.fetch(params[:sort], :created_at))"
       );
     }
   }
@@ -48248,6 +48368,8 @@ var xssRule = rubyRule(
       const line = lineTextAt(code, match.index ?? 0);
       const subject = match[0].startsWith("raw") ? rubyArgs(code, (match.index ?? 0) + match[0].length) : line.substring(0, line.indexOf(".html_safe") === -1 ? line.length : line.indexOf(".html_safe"));
       if (!/#\{/.test(subject) && !UNTRUSTED2.test(subject)) continue;
+      const pieces = [...subject.matchAll(/#\{([^}]*)\}/g)].map((m) => m[1].trim());
+      if (pieces.length > 0 && pieces.every((p) => /^(?:h|ERB::Util\.h|ERB::Util\.html_escape|html_escape|sanitize|escape_once|CGI\.escapeHTML)\s*\(/.test(p)) && !UNTRUSTED2.test(subject.replace(/#\{[^}]*\}/g, ""))) continue;
       add2(
         out,
         "webapp-rb-xss",
@@ -48271,7 +48393,7 @@ var tlsRule3 = rubyRule(
     severity: "high"
   },
   (file2, code, out) => {
-    for (const match of findAll(code, /\bVERIFY_NONE\b|\b(?:ssl_verify(?:_peer|_mode|_host)?|verify_ssl|ssl_verifypeer|ssl_verifyhost)\b\s*(?::|=>|=)\s*(?:false|0)\b/g)) {
+    for (const match of findAll(code, /\bssl\s*(?::|=>)\s*\{[^}\n]*\bverify\s*(?::|=>)\s*false\b|\bVERIFY_NONE\b|\b(?:ssl_verify(?:_peer|_mode|_host)?|verify_ssl|ssl_verifypeer|ssl_verifyhost)\b\s*(?::|=>|=)\s*(?:false|0)\b/g)) {
       add2(
         out,
         "webapp-rb-tls-off",
@@ -48319,7 +48441,7 @@ var redirectRule = rubyRule(
     severity: "high"
   },
   (file2, code, out) => {
-    for (const match of findAll(code, /\bredirect_to\s*\(?\s*(?:params|cookies\s*\[|request\.(?:referr?er|params|query_parameters))/g)) {
+    for (const match of findAll(code, /\bredirect_to\s*\(?\s*(?:params|cookies\s*\[|request\.(?:referr?er|params|query_parameters)|"[^"\n]*#\{[^}]*(?:params|request|cookies))|\bredirect_back\b[^\n]*\bfallback_location\s*:\s*(?:params|request\.)/g)) {
       add2(
         out,
         "webapp-rb-open-redirect",
@@ -48343,7 +48465,7 @@ var pathRule3 = rubyRule(
     severity: "high"
   },
   (file2, code, out) => {
-    for (const match of findAll(code, /\b(?:File|IO)\s*\.\s*(?:read|open|write|binread|binwrite|readlines|foreach|delete|unlink|join|expand_path)\b|(?<![\w.])send_file\b|\bFileUtils\s*\.\s*(?:rm|rm_r|rm_rf|rm_f|cp|cp_r|mv|remove_file)\b|\bRails\s*\.\s*root\s*\.\s*join\b/g)) {
+    for (const match of findAll(code, /\brender\s*\(?\s*(?:file|template)\s*:|\b(?:File|IO)\s*\.\s*(?:read|open|write|binread|binwrite|readlines|foreach|delete|unlink|join|expand_path)\b|(?<![\w.])send_file\b|\bFileUtils\s*\.\s*(?:rm|rm_r|rm_rf|rm_f|cp|cp_r|mv|remove_file)\b|\bRails\s*\.\s*root\s*\.\s*join\b/g)) {
       const args = rubyArgs(code, (match.index ?? 0) + match[0].length);
       if (!UNTRUSTED2.test(args)) continue;
       add2(
@@ -48427,6 +48549,33 @@ var csrfRule = rubyRule(
     }
   }
 );
+var ssrfRule2 = rubyRule(
+  {
+    id: "webapp-rb-ssrf",
+    name: "Ruby: server fetches a web address the visitor chose",
+    description: "Finds URI.open, Net::HTTP, HTTParty, Faraday, RestClient and Excon calls whose address comes from the request.",
+    severity: "high"
+  },
+  (file2, code, out) => {
+    for (const match of findAll(code, /\bURI\s*\.\s*open\b|\bNet::HTTP\s*\.\s*(?:get|get_response|post_form|start)\b|\bHTTParty\s*\.\s*(?:get|post|put|patch|delete|head)\b|\bFaraday\s*\.\s*(?:get|post|new)\b|\bRestClient\s*\.\s*(?:get|post|put|delete)\b|\bExcon\s*\.\s*(?:get|post|new)\b/g)) {
+      const args = rubyArgs(code, (match.index ?? 0) + match[0].length);
+      const address = splitArgs2(args)[0] ?? "";
+      if (!UNTRUSTED2.test(address)) continue;
+      add2(
+        out,
+        "webapp-rb-ssrf",
+        "high",
+        file2,
+        match.index ?? 0,
+        "The server fetches an address the visitor chose",
+        "A visitor can make your server call internal addresses, like the cloud metadata service at 169.254.169.254 or an admin page, and see the reply (server-side request forgery).",
+        "Only allow addresses on a fixed list of hosts, and block private and local IP ranges",
+        "URI.open(params[:url])",
+        "url = allowed_url!(params[:url]); Net::HTTP.get(URI(url))"
+      );
+    }
+  }
+);
 var rubyRules = [
   codeExecRule2,
   shellRule2,
@@ -48438,7 +48587,8 @@ var rubyRules = [
   redirectRule,
   pathRule3,
   weakCryptoRule3,
-  csrfRule
+  csrfRule,
+  ssrfRule2
 ];
 
 // src/rules/purple-team.ts

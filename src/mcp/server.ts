@@ -326,6 +326,14 @@ export function startMcpServer(version: string): void {
       return;
     }
 
+    // Anything that isn't a JSON object (null, a number, a list) isn't a request
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      // Standard "invalid request" answer
+      const invalid: JsonRpcResponse = { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } };
+      // Send it and stop here
+      process.stdout.write(`${JSON.stringify(invalid)}\n`);
+      return;
+    }
     // Answer (the package check may take a few seconds, so this is async; each answer carries its id)
     void handleMcpRequestAsync(parsed, version).then((response) => {
       // Notifications get no answer
@@ -333,6 +341,8 @@ export function startMcpServer(version: string): void {
         process.stdout.write(`${JSON.stringify(response)}\n`);
       }
     }).catch((error: unknown) => {
+      // Notifications (no id) get no answer, even on failure
+      if (parsed.id === undefined) return;
       // Never crash the server: report the problem for this one request
       const failure: JsonRpcResponse = { jsonrpc: "2.0", id: parsed.id ?? null, error: { code: -32603, message: error instanceof Error ? error.message : "Internal error" } };
       process.stdout.write(`${JSON.stringify(failure)}\n`);
