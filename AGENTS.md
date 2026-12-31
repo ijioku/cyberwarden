@@ -4,6 +4,8 @@ Dozen's rules and skills for AI tools live in his private repo ijioku/ori-kit (R
 
 Then read `HANDOFF.md`, `NEXT-STEPS.md` and `docs/STATUS.md`.
 
+Before each work round, also read `docs/FAILURES-LOG.md` (how and why past work failed) and `docs/SUCCESSES-LOG.md` (how and why past work succeeded, and the success and failure rates per round). Keep a change only if the success rates go up or stay at 100% and failures and false alarms don't go up. At the end of each round, add any new failures and successes, plus a row of real numbers to the rate table.
+
 ## What this project is
 
 CyberWarden is a security scanner for AI coding setups and web apps. It finds common mistakes, explains them in plain English, suggests fixes and gives a grade from A to F. It is built on AgentShield by Affaan M (MIT).

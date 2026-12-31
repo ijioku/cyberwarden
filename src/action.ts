@@ -157,6 +157,9 @@ async function run(): Promise<void> {
   const verifyEvidencePackOutput = getInput("verify-evidence-pack", "true") === "true";
   // Turn on the website-code checks only when the workflow sets web: "true"
   const webScan = getInput("web", "false") === "true";
+  // Python, Rust, Ruby and package-list checks (new in Dec 2026) are opt-in for the public Action,
+  // so repos that already use web: "true" don't suddenly get new findings or failed runs
+  const webMoreLanguages = getInput("web-more-languages", "false") === "true";
 
   // Resolve and validate path
   const workspace = process.env.GITHUB_WORKSPACE ?? process.cwd();
@@ -172,6 +175,8 @@ async function run(): Promise<void> {
   console.log(`CyberWarden: Scanning ${targetPath}`);
   // Show whether the website-code checks are on, so the log explains the results
   console.log(`  web: ${webScan}`);
+  // And whether the newer Python, Rust and Ruby checks are on
+  console.log(`  web-more-languages: ${webMoreLanguages}`);
   console.log(`  min-severity: ${minSeverity}`);
   console.log(`  fail-on-findings: ${failOnFindings}`);
   console.log(`  format: ${format}`);
@@ -182,7 +187,7 @@ async function run(): Promise<void> {
   console.log("");
 
   // Run the scan, adding the website-code checks when web is turned on
-  const result = scan(targetPath, { web: webScan });
+  const result = scan(targetPath, { web: webScan, webLanguages: webMoreLanguages ? "all" : "js" });
 
   // Filter findings by severity
   const filteredResult = {

@@ -16,6 +16,8 @@ const BATCHES = {
     "tests/action-hardening.test.ts",
     "tests/action-promotion.test.ts",
     "tests/action-baseline.test.ts",
+    // The Action's opt-in for Python, Rust and Ruby checks (Dec 30)
+    "tests/action-web-languages.test.ts",
   ],
   "miniclaw-a": ["tests/miniclaw/index.test.ts", "tests/miniclaw/server.test.ts", "tests/miniclaw/integration.test.ts"],
   "miniclaw-b": ["tests/miniclaw/cli.test.ts", "tests/miniclaw/sandbox.test.ts"],
@@ -41,6 +43,11 @@ const BATCHES = {
     "tests/evidence-pack/*.test.ts",
     "tests/supply-chain/*.test.ts",
     "tests/policy/*.test.ts",
+    // Purple-team round tests (these were not in any batch before, so npm test skipped them)
+    "tests/purple-team/*.test.ts",
+    // MCP server and gate tests (also missing from every batch until Dec 30)
+    "tests/mcp/*.test.ts",
+    "tests/gate/*.test.ts",
     "tests/sponsor-surface.test.ts",
   ],
 };

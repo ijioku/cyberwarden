@@ -31,10 +31,31 @@ export interface ScanOptions {
   readonly extraRules?: ReadonlyArray<Rule>;
   // When true, also scan the project's web-app code with the webapp rules (--web)
   readonly web?: boolean;
+  // Which web code to read: "all" (JS/TS, HTML, Python, Rust, Ruby and package lists, the default)
+  // or "js" (only JS/TS, HTML, .env and .gitignore, as before Dec 2026; the GitHub Action's default)
+  readonly webLanguages?: "all" | "js";
 }
 
 // File types that only the --web scan produces
-const WEB_FILE_TYPES = new Set(["web-code", "web-html", "web-env", "web-gitignore", "web-git-tracked"]);
+const WEB_FILE_TYPES = new Set([
+  "web-code",
+  "web-html",
+  "web-env",
+  "web-gitignore",
+  "web-git-tracked",
+  // Python, Rust and package-list files (CyberWarden hardening, Dec 2026)
+  "web-python",
+  "web-rust",
+  "web-manifest",
+  // Ruby files (CyberWarden round 2, Dec 30)
+  "web-ruby",
+]);
+
+// Web file types added in Dec 2026; the GitHub Action leaves them out unless web-more-languages is true
+const NEWER_WEB_TYPES = new Set(["web-python", "web-rust", "web-ruby", "web-manifest"]);
+
+// Web file types that hold real code, where the hardcoded-secret rule also runs
+const WEB_CODE_TYPES = new Set(["web-code", "web-html", "web-python", "web-rust", "web-ruby"]);
 
 // The one original rule that is also useful on web code: hardcoded API keys and passwords
 const WEB_SHARED_RULE_IDS = new Set(["secrets-hardcoded"]);
@@ -46,7 +67,7 @@ const WEB_SHARED_RULE_IDS = new Set(["secrets-hardcoded"]);
 export function scan(targetPath: string, options: ScanOptions = {}): ScanResult {
   const configTarget = discoverConfigFiles(targetPath);
   // With --web, add the project's web-app files (skipping any path already found as AI config)
-  const target = options.web ? withWebFiles(configTarget) : configTarget;
+  const target = options.web ? withWebFiles(configTarget, options.webLanguages ?? "all") : configTarget;
   const rules = [...getBuiltinRules(), ...(options.extraRules ?? [])];
   const findings = sortBySeverity([
     ...runRules(target.files, rules, target.path),
@@ -59,12 +80,28 @@ export function scan(targetPath: string, options: ScanOptions = {}): ScanResult 
   return { target, findings, skillHealth, harnessAdapters, ...(options.web ? { webScan: true } : {}) };
 }
 
+// The order of severities, worst first, for sorting merged findings
+const SEVERITY_ORDER_FOR_MERGE: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
+
+/**
+ * Add extra findings (from the --packages check) to a scan result, keeping
+ * worst-first order. Used by the command line and the MCP server.
+ */
+export function withExtraFindings(result: ScanResult, extra: ReadonlyArray<Finding>): ScanResult {
+  // Nothing to add: keep the result as it is
+  if (extra.length === 0) return result;
+  // Join both lists and sort worst first (sort is stable, so equal levels keep their order)
+  const findings = [...result.findings, ...extra].sort((a, b) => (SEVERITY_ORDER_FOR_MERGE[a.severity] ?? 9) - (SEVERITY_ORDER_FOR_MERGE[b.severity] ?? 9));
+  // Return a new result with the joined list
+  return { ...result, findings };
+}
+
 // Add the web-app files to the list of files to scan, without duplicates
-function withWebFiles(target: ScanTarget): ScanTarget {
+function withWebFiles(target: ScanTarget, languages: "all" | "js"): ScanTarget {
   // Paths already discovered as AI agent config
   const seen = new Set(target.files.map((file) => file.path));
-  // Web files whose path hasn't been seen yet
-  const webFiles = discoverWebAppFiles(target.path).filter((file) => !seen.has(file.path));
+  // Web files whose path hasn't been seen yet (and, for "js", only the original file kinds)
+  const webFiles = discoverWebAppFiles(target.path).filter((file) => !seen.has(file.path) && (languages === "all" || !NEWER_WEB_TYPES.has(file.type)));
   // Return a new target with both lists combined
   return { ...target, files: [...target.files, ...webFiles] };
 }
@@ -81,7 +118,7 @@ function ruleAppliesToFile(rule: Rule, file: ConfigFile): boolean {
   // AI-config rules keep running on AI-config files exactly as before
   if (!isWebFile) return true;
   // On web code and HTML, also run the hardcoded-secret rule (never on .env, whose job is to hold secrets)
-  return WEB_SHARED_RULE_IDS.has(rule.id) && (file.type === "web-code" || file.type === "web-html");
+  return WEB_SHARED_RULE_IDS.has(rule.id) && WEB_CODE_TYPES.has(file.type);
 }
 
 /**

@@ -4,7 +4,9 @@ import { Command } from "commander";
 import { resolve } from "node:path";
 import { dirname, join } from "node:path";
 import { existsSync, writeFileSync, appendFileSync, mkdirSync } from "node:fs";
-import { scan } from "./scanner/index.js";
+import { scan, withExtraFindings } from "./scanner/index.js";
+// Checks locked package versions against the free OSV.dev list, and words the result
+import { checkPackagesInFolder, describePackageCheck } from "./supply-chain/osv.js";
 import { loadRulePacks } from "./rules/external.js";
 import { calculateScore } from "./reporter/score.js";
 import { renderTerminalReport } from "./reporter/terminal.js";
@@ -46,6 +48,16 @@ import type {
   DeepScanResult,
 } from "./types.js";
 import type { PolicyEvaluation } from "./policy/index.js";
+
+// Run the --packages check: find lock files, ask OSV.dev, print a one-line status
+async function runPackageCheck(targetPath: string): Promise<ReadonlyArray<Finding>> {
+  // Find lock files and ask OSV.dev about every exact version
+  const check = await checkPackagesInFolder(targetPath);
+  // Tell the user what happened (on stderr, so JSON/SARIF output on stdout stays clean)
+  process.stderr.write(`  ${describePackageCheck(check)}\n`);
+  // Hand back the findings
+  return check.findings;
+}
 
 function writeStdout(line = ""): void {
   process.stdout.write(`${line}\n`);
@@ -291,6 +303,8 @@ program
   .option("-p, --path <path>", "Path to scan (default: ~/.claude or current dir)")
   // CyberWarden: opt-in web-app checks (SQL injection, XSS, CORS, cookies, webhooks, AI chat and more)
   .option("--web", "Also scan web-app code for common security bugs (CyberWarden)", false)
+  // CyberWarden: opt-in check of lock-file package versions against the free OSV.dev list (needs internet)
+  .option("--packages", "Also check lock files (Cargo.lock, requirements.txt, poetry.lock, uv.lock, Pipfile.lock, Gemfile.lock, package-lock.json) against the free OSV.dev list of known vulnerable versions. Needs internet; turns on --web", false)
   .option("-f, --format <format>", "Output format: terminal, json, markdown, html, dashboard, sarif, gate", "terminal")
   // Optional white-label client & agency branding for handover dashboards.
   .option("--client-name <name>", "Client name shown on branded handover dashboard reports")
@@ -373,8 +387,14 @@ program
 
     // ── Phase 1: Static rule-based scan ──────────────────────
     logger.log({ level: "info", phase: "static", message: "Running static analysis" });
-    // Run the scan, adding the web-app checks when --web was given
-    const result = scan(targetPath, { extraRules, web: options.web === true });
+    // --packages is part of the web-app check, so it turns --web on too
+    const webScan = options.web === true || options.packages === true;
+    // Run the scan, adding the web-app checks when --web (or --packages) was given
+    const staticResult = scan(targetPath, { extraRules, web: webScan });
+    // With --packages, also look up every locked package version on OSV.dev
+    const packageFindings = options.packages === true ? await runPackageCheck(targetPath) : [];
+    // The scan result with any package findings added
+    const result = withExtraFindings(staticResult, packageFindings);
 
     // Filter by severity
     const filteredResult = {
@@ -617,7 +637,8 @@ program
       const fixVerification = applyFixesVerified(result, {
         scoreBefore,
         // Re-scan the same way as the first scan (keeping --web if it was used)
-        rescan: () => scan(targetPath, { extraRules, web: options.web === true }),
+        // (package findings are added back, since fixes don't change package versions)
+        rescan: () => withExtraFindings(scan(targetPath, { extraRules, web: webScan }), packageFindings),
         score: (rescanned) => calculateScore(rescanned).score.numericScore,
         version: program.version() ?? "unknown",
       });

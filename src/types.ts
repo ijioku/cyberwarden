@@ -106,6 +106,15 @@ export type ConfigFileType =
   | "web-gitignore"
   // A list of secret-looking files git is tracking, read from .git/index by the --web scan
   | "web-git-tracked"
+  // Python source (.py, .pyw) found by the --web scan
+  | "web-python"
+  // Rust source (.rs) found by the --web scan
+  | "web-rust"
+  // Ruby source (.rb) found by the --web scan
+  | "web-ruby"
+  // Package lists and lock files (Cargo.toml, Cargo.lock, requirements.txt, pyproject.toml,
+  // poetry.lock, uv.lock, Pipfile, Pipfile.lock, Gemfile, Gemfile.lock, package-lock.json) found by the --web scan
+  | "web-manifest"
   | "unknown";
 
 // ─── Scanner Rule ──────────────────────────────────────────
