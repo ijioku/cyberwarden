@@ -14,8 +14,9 @@ PR #4: branch `harden-rust-python-scan`, a draft into `feat/windows-desktop-app`
 - [x] MCP tools take a `packages` option. Commit 54c47c2, 13 MCP tests pass. tests/mcp and tests/gate now run in `npm test`.
 - [x] Ruby checks (11 rules) plus Gemfile and Gemfile.lock. Commit 4ca921c, 74 Ruby tests pass.
 - [x] The public GitHub Action keeps `web: "true"` results the same; a new `web-more-languages` input opts in. Commit c033fab, action tests 32/32. `npm test` 2,809 passed, 0 failed.
-- [x] Fixed the round 2 review findings (this commit). The slow heredoc file went from 8.7 s and 11.4 s to 71 ms and 63 ms. 15 missed attacks and 2 false alarms are fixed, and the MCP `null` crash is fixed. A 12th Ruby rule (SSRF) was added. `npm test` 2,831 passed, 0 failed.
-- [~] Update both logs with round 2's numbers. Started 2026-12-31.
+- [x] Fixed the round 2 review findings, commit d91b4db. The slow heredoc file went from 8.7 s and 11.4 s to 71 ms and 63 ms. 15 missed attacks and 2 false alarms are fixed, and the MCP `null` crash is fixed. A 12th Ruby rule (SSRF) was added. `npm test` 2,831 passed, 0 failed.
+- [x] Updated both logs with round 2's numbers (this commit).
+- [ ] Next round (no PC needed): follow a value from one line to the next (`t = params[:x]` then `t.constantize`), and read `.erb` templates. Measure before and after.
 - [!] Dozen: test PR #4 on Windows and reply y or n (steps under "Waits on Dozen's PC" below).
 - [!] Dozen: live OSV.dev check (the same steps' last command).
 - [!] Dozen: startup restart test (see below).

@@ -34,6 +34,29 @@ All fixed in commit 5910c8a, with tests in `tests/rules/python-rust.test.ts` and
 | `"SELECT ...".to_string() + x` SQL was missed. | Only `format!` was traced. | Joining is traced too. |
 | The package check: one finding for two lock files, no total time limit, and an info finding when offline. | Design gaps. | Each file gets its own finding, a 45 s limit on detail downloads, and a message only when offline. |
 
+## Round 2 (2026-12-30 to 31): Ruby, MCP, GitHub Action
+
+All fixed in commit d91b4db, with tests in `tests/rules/ruby.test.ts` and `tests/mcp/server-packages.test.ts`.
+
+| What failed (how) | Why it failed | Fix |
+|---|---|---|
+| A file full of unclosed heredocs took 8.7 s (SQL check) and 11.4 s (shell check). | Each call copied and searched the rest of the file again (O(n²)). | Heredocs are read once per file into a table. Now 71 ms and 63 ms. |
+| `/#/`, `%r{#}` or `?#` before bad code hid that code from every check. | The masker didn't know regex literals or `?x` characters, so it took `#` as a comment. | Regex literals, `%r` and `?x` are read like strings. |
+| `/'/` turned a comment after it into "code" (a false alarm). | Same cause: the `'` looked like a string start. | Same fix. |
+| 15 common Rails attacks were missed: array-form SQL, `render inline:`/`file:`, `const_get`, `URI.open`/`Net::HTTP` to a visitor's address, `system("sh","-c",x)`, `ssl: { verify: false }`, interpolated `redirect_to`, `redirect_back`, `Arel.sql`. | The first version only covered the textbook forms. | Each one added, plus a new SSRF rule (12th Ruby rule). |
+| `"#{h(x)}".html_safe` was flagged as XSS. | Escaped values weren't recognised. | Values wrapped in `h()`, `sanitize()` and similar are skipped. |
+| `system "echo #{Rails.env}"` was rated critical. | Any built command was treated as visitor input. | Critical only with request values, high otherwise. |
+| The MCP server crashed on a line that was just `null`. | The error handler read `.id` from null. | Non-object lines get an "invalid request" answer. |
+| `list<<item` was read as a heredoc, `__END__` data was scanned, and a Gemfile `source` line with a comment was missed. | Pattern gaps. | `<<` only counts after a space, bracket, comma or `=`; `__END__` ends the scan; comments are allowed. |
+| tests/mcp and tests/gate never ran in `npm test`. | They were missing from `scripts/test-batch.mjs`, the same cause as the purple-team folder in round 1. | Added. A one-line check now lists any test folder that isn't in a batch (see `docs/SUCCESSES-LOG.md`). |
+
+**Known gaps, not fixed:**
+- A value set on one line and used on the next (`t = params[:type]` then `t.constantize`) isn't followed.
+- `"#{h["}"]}"` can confuse the masker.
+- `.erb` templates aren't read.
+- The Action's `web-more-languages` only accepts lower-case `true`.
+- Private gem names in a Gemfile.lock are sent to OSV.dev with `--packages`.
+
 ## Desktop app and CI
 
 | Date | What failed (how) | Why it failed | Fix | Test added |
@@ -50,6 +73,7 @@ All fixed in commit 5910c8a, with tests in `tests/rules/python-rust.test.ts` and
 - **The code was never checked against what it claimed.** The scan "checked web apps" but nobody listed the file types it read, and `npm test` was "all tests" without the purple-team folder. Next time, write a test that checks the claim itself, such as which file types are read or which folders run.
 - **Edge cases were only found by a second reader.** All 12 review findings were inputs the first author didn't try. Next time, run the second review before the PR, not after.
 - **Platform gaps.** Windows line endings, a busy Mac runner and blocked CI. Next time, test on all three systems before calling it done.
+- **The same mistake twice.** Test folders were left out of `npm test` in round 1 (purple-team) and again found in round 2 (mcp, gate). Next time, run the folder check below before each PR.
 
 ## Records not found
 
