@@ -1,5 +1,35 @@
 # Handoff: CyberWarden
 
+## Task checklist (read this first)
+
+**Before you start:** compare this list with GitHub (branches, PRs, latest commits). If they disagree, GitHub wins. Skip every [x] item. Finish any [~] item before starting anything new. Before writing a task's code, mark it [~] and push. Flip it to [x] in the same commit as the finished work.
+
+Key: [x] done · [~] started · [ ] to do, in order · [!] waits on Dozen
+
+PR #4: branch `harden-rust-python-scan`, a draft into `feat/windows-desktop-app`. Never merge without Dozen's y.
+
+- [x] Python, Rust and package-list checks, plus `scan --packages` (OSV.dev). Commits a78282a to 5910c8a. `npm test` 2,712 passed, 0 failed.
+- [x] Failures and successes logs (`docs/FAILURES-LOG.md`, `docs/SUCCESSES-LOG.md`). Commits 85c39b2 to 5597ad6.
+- [x] Handoff updated for any AI. Commit 3b9774b.
+- [x] MCP tools take a `packages` option. Commit 54c47c2, 13 MCP tests pass. tests/mcp and tests/gate now run in `npm test`.
+- [x] Ruby checks (11 rules) plus Gemfile and Gemfile.lock. Commit 4ca921c, 74 Ruby tests pass.
+- [x] The public GitHub Action keeps `web: "true"` results the same; a new `web-more-languages` input opts in. Commit c033fab, action tests 32/32. `npm test` 2,809 passed, 0 failed.
+- [~] Fix the round 2 review findings. Started 2026-12-31 after c033fab. Left to do:
+  - heredoc search speed
+  - `#` inside a regex and the `?#` character hiding code
+  - MCP crash on a `null` line
+  - Rails gaps: array-form SQL, `render inline:`/`file:`, `const_get`, `URI.open`, `system("sh","-c",x)`, `ssl: { verify: false }`, `redirect_to "#{...}"`
+  - 2 false alarms: `system "#{Rails.env}"` rated critical, and `html_safe` with `h()`
+  - Gemfile source line with a comment
+  - `list<<item` read as a heredoc
+  - `__END__`
+- [ ] Update both logs with round 2's numbers.
+- [!] Dozen: test PR #4 on Windows and reply y or n (steps under "Waits on Dozen's PC" below).
+- [!] Dozen: live OSV.dev check (the same steps' last command).
+- [!] Dozen: startup restart test (see below).
+- Not to do without Dozen's yes: change the MIT licence in `package.json`, or build the "false-alarm scorer".
+
+
 Checked against the files, tests and GitHub on 2026-12-23. The PR #4 sections below were updated on 2026-12-30.
 
 **In short:** the scanner works and all its tests pass. The Windows app builds on Dozen's PC, but its newest version has not been tried by a person, and the GitHub workflow that should build and publish it is broken.
